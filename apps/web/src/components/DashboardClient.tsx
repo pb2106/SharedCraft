@@ -4,26 +4,79 @@ import { useCallback, useEffect, useState } from "react";
 import type {
   DashboardOverviewResponse,
   PublicMember,
+  ServerType,
   Settings,
 } from "@sharedcraft/shared";
 
+type TabId = "overview" | "versions" | "settings" | "members";
+
+function formatRelativeTime(iso: string | null | undefined, nowMs: number): string {
+  if (!iso) return "—";
+  const diffSec = Math.max(0, Math.floor((nowMs - Date.parse(iso)) / 1000));
+  if (diffSec < 5) return "just now";
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  return `${Math.floor(hr / 24)}d ago`;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+const LOADER_META: Array<{ id: ServerType; label: string; desc: string }> = [
+  { id: "vanilla", label: "Vanilla", desc: "Official Mojang server" },
+  { id: "fabric", label: "Fabric", desc: "Lightweight mod loader" },
+  { id: "paper", label: "Paper", desc: "High-perf plugins" },
+  { id: "forge", label: "Forge", desc: "Classic modpacks" },
+];
+
 export default function DashboardClient() {
   const [tokenInput, setTokenInput] = useState("");
+  const [showToken, setShowToken] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+
   const [overview, setOverview] = useState<DashboardOverviewResponse | null>(null);
   const [members, setMembers] = useState<PublicMember[]>([]);
   const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [newTokenBanner, setNewTokenBanner] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [activeTab, setActiveTab] = useState<TabId>("overview");
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const [toast, setToast] = useState<{ text: string; tone: "ok" | "err" } | null>(null);
+  const [revealedToken, setRevealedToken] = useState<{ name: string; token: string } | null>(null);
+  const [confirmRestoreVer, setConfirmRestoreVer] = useState<number | null>(null);
 
   // Admin form states
   const [newMcName, setNewMcName] = useState("");
   const [newRole, setNewRole] = useState<"member" | "admin">("member");
   const [newCanHost, setNewCanHost] = useState(true);
   const [settingsDraft, setSettingsDraft] = useState<Settings | null>(null);
-  const [whitelistText, setWhitelistText] = useState("");
+  const [whitelistInput, setWhitelistInput] = useState("");
 
-  const fetchOverview = useCallback(async () => {
+  const showToast = useCallback((text: string, tone: "ok" | "err" = "ok") => {
+    setToast({ text, tone });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(id);
+  }, [toast]);
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const fetchOverview = useCallback(async (manual = false) => {
+    if (manual) setRefreshing(true);
     try {
       const res = await fetch("/api/dashboard/overview", { cache: "no-store" });
       if (res.status === 401) {
@@ -35,7 +88,6 @@ export default function DashboardClient() {
       const data = (await res.json()) as DashboardOverviewResponse;
       setOverview(data);
       setSettingsDraft((prev) => prev ?? data.settings);
-      setWhitelistText((prev) => (prev ? prev : data.settings.whitelist.join("\n")));
 
       if (data.me.role === "admin") {
         const mRes = await fetch("/api/members", { cache: "no-store" });
@@ -46,6 +98,7 @@ export default function DashboardClient() {
       }
     } finally {
       setLoading(false);
+      if (manual) setRefreshing(false);
     }
   }, []);
 
@@ -55,22 +108,36 @@ export default function DashboardClient() {
     return () => clearInterval(id);
   }, [fetchOverview]);
 
+  async function copyText(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`${label} copied to clipboard`);
+    } catch {
+      showToast("Clipboard permission denied", "err");
+    }
+  }
+
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setAuthError(null);
-    const res = await fetch("/api/dashboard/login", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token: tokenInput.trim() }),
-    });
-    if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      setAuthError(data.error ?? "Login failed");
-      return;
+    setSigningIn(true);
+    try {
+      const res = await fetch("/api/dashboard/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: tokenInput.trim() }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        setAuthError(data.error ?? "Invalid or revoked token");
+        return;
+      }
+      setTokenInput("");
+      setLoading(true);
+      await fetchOverview();
+    } finally {
+      setSigningIn(false);
     }
-    setTokenInput("");
-    setLoading(true);
-    await fetchOverview();
   }
 
   async function handleLogout() {
@@ -78,13 +145,12 @@ export default function DashboardClient() {
     setOverview(null);
     setMembers([]);
     setSettingsDraft(null);
-    setNewTokenBanner(null);
+    setRevealedToken(null);
+    setActiveTab("overview");
   }
 
   async function handleCreateMember(e: React.FormEvent) {
     e.preventDefault();
-    setNotice(null);
-    setNewTokenBanner(null);
     const res = await fetch("/api/members", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -94,77 +160,97 @@ export default function DashboardClient() {
         canHost: newCanHost,
       }),
     });
-    const data = (await res.json()) as { error?: string; token?: string; member?: PublicMember };
-    if (!res.ok) {
-      setNotice(data.error ?? "Failed to add member");
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      token?: string;
+      member?: PublicMember;
+    };
+    if (!res.ok || !data.token || !data.member) {
+      showToast(data.error ?? "Failed to add member", "err");
       return;
     }
     setNewMcName("");
-    setNewTokenBanner(`One-time token for ${data.member?.minecraftName}: ${data.token}`);
+    setRevealedToken({ name: data.member.minecraftName, token: data.token });
+    showToast(`Created ${data.member.minecraftName}`);
     await fetchOverview();
   }
 
   async function handleRotate(id: string, name: string) {
-    setNotice(null);
     const res = await fetch(`/api/members/${encodeURIComponent(id)}/rotate`, { method: "POST" });
-    const data = (await res.json()) as { error?: string; token?: string };
-    if (!res.ok) {
-      setNotice(data.error ?? "Failed to rotate token");
+    const data = (await res.json().catch(() => ({}))) as { error?: string; token?: string };
+    if (!res.ok || !data.token) {
+      showToast(data.error ?? "Failed to rotate token", "err");
       return;
     }
-    setNewTokenBanner(`Rotated one-time token for ${name}: ${data.token}`);
+    setRevealedToken({ name, token: data.token });
+    showToast(`Rotated token for ${name} — old token invalidated`);
     await fetchOverview();
   }
 
-  async function handleRevoke(id: string) {
-    setNotice(null);
+  async function handleRevoke(id: string, name: string) {
     const res = await fetch(`/api/members/${encodeURIComponent(id)}/revoke`, { method: "POST" });
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string };
-      setNotice(data.error ?? "Failed to revoke member");
+      showToast(data.error ?? "Failed to revoke member", "err");
       return;
     }
-    setNotice("Member revoked.");
+    showToast(`Revoked access for ${name}`);
     await fetchOverview();
+  }
+
+  function addWhitelistChip() {
+    if (!settingsDraft) return;
+    const trimmed = whitelistInput.trim();
+    if (!trimmed) return;
+    if (!/^[A-Za-z0-9_]{3,16}$/.test(trimmed)) {
+      showToast("Minecraft usernames must be 3–16 letters, numbers, or underscores", "err");
+      return;
+    }
+    if (!settingsDraft.whitelist.includes(trimmed)) {
+      setSettingsDraft({ ...settingsDraft, whitelist: [...settingsDraft.whitelist, trimmed] });
+    }
+    setWhitelistInput("");
+  }
+
+  function removeWhitelistChip(name: string) {
+    if (!settingsDraft) return;
+    setSettingsDraft({
+      ...settingsDraft,
+      whitelist: settingsDraft.whitelist.filter((w) => w !== name),
+    });
   }
 
   async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
     if (!settingsDraft) return;
-    setNotice(null);
-    const whitelist = whitelistText
-      .split(/[\n,]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const payload: Settings = { ...settingsDraft, whitelist };
     const res = await fetch("/api/settings", {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(settingsDraft),
     });
     const data = (await res.json().catch(() => ({}))) as { error?: string; settings?: Settings };
     if (!res.ok) {
-      setNotice(data.error ?? "Failed to save settings");
+      showToast(data.error ?? "Failed to save settings", "err");
       return;
     }
     if (data.settings) setSettingsDraft(data.settings);
-    setNotice("Settings & whitelist saved (running host reloads whitelist live).");
+    showToast("Settings & whitelist saved — running host reloads live");
     await fetchOverview();
   }
 
   async function handleRestore(version: number) {
-    setNotice(null);
     const res = await fetch("/api/versions/restore", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ targetVersion: version }),
     });
     const data = (await res.json().catch(() => ({}))) as { error?: string; version?: number };
+    setConfirmRestoreVer(null);
     if (!res.ok) {
-      setNotice(data.error ?? "Restore failed");
+      showToast(data.error ?? "Restore failed", "err");
       return;
     }
-    setNotice(`Restored v${version} as new latest version v${data.version}.`);
+    showToast(`Restored v${version} as new latest version v${data.version}`);
     await fetchOverview();
   }
 
@@ -172,301 +258,724 @@ export default function DashboardClient() {
     const res = await fetch("/api/drive/oauth/start", { method: "POST" });
     const data = (await res.json().catch(() => ({}))) as { authUrl?: string; error?: string };
     if (!res.ok || !data.authUrl) {
-      setNotice(data.error ?? "Could not start Google Drive OAuth");
+      showToast(data.error ?? "Google Drive OAuth env vars are not configured on server", "err");
       return;
     }
     window.open(data.authUrl, "_blank", "noopener,noreferrer");
+    showToast("Opened Google Drive authorization in a new tab");
   }
 
+  // --- Loading Skeleton ---
   if (loading) {
-    return <main style={styles.container}>Loading SharedCraft Dashboard...</main>;
+    return (
+      <main style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
+        <div style={{ textAlign: "center", color: "var(--text-muted)" }}>
+          <img
+            src="/icon.jpg"
+            alt="SharedCraft"
+            width={64}
+            height={64}
+            style={{ borderRadius: "50%", border: "2px solid var(--accent)", marginBottom: "0.85rem" }}
+          />
+          <div style={{ fontSize: "0.95rem" }}>Connecting to SharedCraft Coordinator...</div>
+        </div>
+      </main>
+    );
   }
 
+  // --- Luxury Sign-In Screen ---
   if (!overview) {
     return (
-      <main style={{ ...styles.container, maxWidth: 440, marginTop: "6rem" }}>
-        <div style={styles.card}>
-          <div style={{ textAlign: "center", marginBottom: "1rem" }}>
-            <img
-              src="/icon.jpg"
-              alt="SharedCraft"
-              width={88}
-              height={88}
-              style={{ borderRadius: "50%", border: "2px solid #4ade80" }}
-            />
-            <h1 style={{ margin: "0.75rem 0 0.25rem" }}>SharedCraft Dashboard</h1>
-            <p style={{ margin: 0, color: "#9ba6b2", fontSize: "0.9rem" }}>
+      <main
+        style={{
+          minHeight: "100vh",
+          display: "grid",
+          placeItems: "center",
+          padding: "1.5rem",
+        }}
+      >
+        <div className="sc-card" style={{ width: "100%", maxWidth: 430, padding: "2rem" }}>
+          <div style={{ textAlign: "center", marginBottom: "1.6rem" }}>
+            <div
+              style={{
+                display: "inline-block",
+                padding: 4,
+                borderRadius: "50%",
+                background: "linear-gradient(135deg, rgba(16,185,129,0.7), rgba(56,189,248,0.25))",
+                boxShadow: "0 0 36px rgba(16, 185, 129, 0.28)",
+              }}
+            >
+              <img
+                src="/icon.jpg"
+                alt="SharedCraft"
+                width={84}
+                height={84}
+                style={{ display: "block", borderRadius: "50%" }}
+              />
+            </div>
+            <h1 style={{ margin: "1rem 0 0.35rem", fontSize: "1.55rem", letterSpacing: "-0.02em" }}>
+              SharedCraft
+            </h1>
+            <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "0.9rem" }}>
               Sign in with your Admin or Member token
             </p>
           </div>
+
           <form onSubmit={handleLogin}>
-            <input
-              type="password"
-              value={tokenInput}
-              onChange={(e) => setTokenInput(e.target.value)}
-              placeholder="sc_..."
-              style={styles.input}
-              required
-            />
-            {authError && <p style={{ color: "#f87171", fontSize: "0.85rem" }}>{authError}</p>}
-            <button type="submit" style={{ ...styles.btnPrimary, width: "100%", marginTop: "0.75rem" }}>
-              Sign In
+            <label
+              htmlFor="sc-token"
+              style={{ display: "block", fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.4rem" }}
+            >
+              Access Token
+            </label>
+            <div style={{ position: "relative" }}>
+              <input
+                id="sc-token"
+                className="sc-input mono"
+                type={showToken ? "text" : "password"}
+                value={tokenInput}
+                onChange={(e) => setTokenInput(e.target.value)}
+                placeholder="sc_..."
+                autoFocus
+                required
+                style={{ paddingRight: "4.2rem" }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowToken((s) => !s)}
+                style={{
+                  position: "absolute",
+                  right: 8,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  background: "transparent",
+                  border: "none",
+                  color: "var(--text-muted)",
+                  fontSize: "0.78rem",
+                  cursor: "pointer",
+                }}
+              >
+                {showToken ? "Hide" : "Show"}
+              </button>
+            </div>
+
+            {authError && (
+              <div
+                style={{
+                  marginTop: "0.75rem",
+                  padding: "0.55rem 0.75rem",
+                  borderRadius: 8,
+                  background: "var(--danger-dim)",
+                  border: "1px solid rgba(239,68,68,0.3)",
+                  color: "#fca5a5",
+                  fontSize: "0.84rem",
+                }}
+              >
+                {authError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={signingIn}
+              className="sc-btn sc-btn-primary"
+              style={{ width: "100%", marginTop: "1rem", padding: "0.68rem" }}
+            >
+              {signingIn ? "Verifying token..." : "Sign In to Dashboard"}
             </button>
           </form>
+
+          <div
+            style={{
+              marginTop: "1.4rem",
+              paddingTop: "1rem",
+              borderTop: "1px solid var(--border)",
+              display: "flex",
+              justifyContent: "center",
+              gap: "0.5rem",
+              flexWrap: "wrap",
+            }}
+          >
+            <span className="sc-badge sc-badge-neutral">HttpOnly Session</span>
+            <span className="sc-badge sc-badge-neutral">SHA-256 Auth</span>
+            <span className="sc-badge sc-badge-neutral">CSRF Protected</span>
+          </div>
         </div>
       </main>
     );
   }
 
   const isAdmin = overview.me.role === "admin";
+  const isOnline = Boolean(overview.lock);
 
   return (
-    <main style={styles.container}>
-      <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.25rem" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-          <img src="/icon.jpg" alt="SharedCraft" width={44} height={44} style={{ borderRadius: "50%", border: "2px solid #4ade80" }} />
-          <div>
-            <h1 style={{ margin: 0, fontSize: "1.35rem" }}>SharedCraft</h1>
-            <span style={{ color: "#9ba6b2", fontSize: "0.85rem" }}>
-              Signed in as <strong>{overview.me.minecraftName}</strong> ({overview.me.role})
-              {!isAdmin && " — Read-only"}
+    <>
+      {/* Sticky Top Bar */}
+      <nav className="sc-nav">
+        <div className="sc-nav-inner">
+          <div style={{ display: "flex", alignItems: "center", gap: "0.8rem" }}>
+            <img
+              src="/icon.jpg"
+              alt="SharedCraft"
+              width={38}
+              height={38}
+              style={{ borderRadius: "50%", border: "1.5px solid var(--accent)" }}
+            />
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: "0.55rem" }}>
+                <strong style={{ fontSize: "1.05rem", letterSpacing: "-0.01em" }}>SharedCraft</strong>
+                {isOnline ? (
+                  <span className="sc-badge sc-badge-green">
+                    <span className="sc-pulse" />
+                    LIVE · {overview.lock?.hostName}
+                  </span>
+                ) : (
+                  <span className="sc-badge sc-badge-neutral">UNLOCKED</span>
+                )}
+              </div>
+              <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+                {overview.settings.serverType.toUpperCase()} {overview.settings.mcVersion}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+            <span className={`sc-badge ${isAdmin ? "sc-badge-green" : "sc-badge-neutral"}`}>
+              {overview.me.minecraftName} · {isAdmin ? "Admin" : "Read-only"}
             </span>
+            <button
+              onClick={() => void fetchOverview(true)}
+              className="sc-btn sc-btn-secondary sc-btn-sm"
+              disabled={refreshing}
+            >
+              {refreshing ? "Syncing..." : "Refresh"}
+            </button>
+            <button onClick={handleLogout} className="sc-btn sc-btn-secondary sc-btn-sm">
+              Sign Out
+            </button>
           </div>
         </div>
-        <button onClick={handleLogout} style={styles.btnSecondary}>Sign Out</button>
-      </header>
+      </nav>
 
-      {notice && <div style={{ ...styles.card, borderColor: "#4ade80" }}>{notice}</div>}
-      {newTokenBanner && (
-        <div style={{ ...styles.card, borderColor: "#facc15", fontFamily: "monospace", wordBreak: "break-all" }}>
-          <strong>Save this token (shown once):</strong> {newTokenBanner}
-        </div>
-      )}
+      <main className="sc-shell">
+        {/* One-Time Revealed Token Banner */}
+        {revealedToken && (
+          <div
+            className="sc-card"
+            style={{
+              marginBottom: "1.25rem",
+              borderColor: "rgba(245, 158, 11, 0.45)",
+              background: "linear-gradient(180deg, rgba(245,158,11,0.12), rgba(12,17,23,0.95))",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
+              <div>
+                <div style={{ fontSize: "0.82rem", color: "#fcd34d", fontWeight: 600, marginBottom: "0.25rem" }}>
+                  One-Time Access Token for {revealedToken.name} (shown once — copy now)
+                </div>
+                <code style={{ fontSize: "0.92rem", wordBreak: "break-all" }}>{revealedToken.token}</code>
+              </div>
+              <div style={{ display: "flex", gap: "0.5rem" }}>
+                <button
+                  className="sc-btn sc-btn-primary sc-btn-sm"
+                  onClick={() => void copyText(revealedToken.token, `${revealedToken.name}'s token`)}
+                >
+                  Copy Token
+                </button>
+                <button
+                  className="sc-btn sc-btn-secondary sc-btn-sm"
+                  onClick={() => setRevealedToken(null)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
-      {/* Live Status Card (visible to both Members and Admins) */}
-      <section style={styles.card}>
-        <h2 style={styles.h2}>Live World Status</h2>
-        <div style={styles.grid}>
-          <div><strong>Host:</strong> {overview.lock ? `${overview.lock.hostName} (epoch ${overview.lock.epoch})` : "Unlocked (offline)"}</div>
-          <div><strong>Address:</strong> {overview.lock?.address ?? "—"}</div>
-          <div><strong>Last Heartbeat:</strong> {overview.lock?.lastHeartbeat ?? "—"}</div>
-          <div><strong>Latest Version / Checkpoint:</strong> {overview.latest ? `v${overview.latest.version} (${overview.latest.time})` : "None yet"}</div>
-          <div><strong>Progress:</strong> {overview.progress ? `${overview.progress.stage}${overview.progress.percent !== undefined ? ` (${overview.progress.percent}%)` : ""}` : "Idle"}</div>
-          <div>
-            <strong>Google Drive:</strong> {overview.driveConnected ? "Connected" : "Not connected"}
-            {isAdmin && !overview.driveConnected && (
-              <button onClick={handleConnectDrive} style={{ ...styles.btnSecondary, marginLeft: "0.5rem", padding: "0.2rem 0.6rem" }}>
-                Connect Drive
+        {/* Navigation Tabs */}
+        <div className="sc-tabs" role="tablist">
+          <button
+            className={`sc-tab ${activeTab === "overview" ? "sc-tab-active" : ""}`}
+            onClick={() => setActiveTab("overview")}
+          >
+            Overview
+          </button>
+          <button
+            className={`sc-tab ${activeTab === "versions" ? "sc-tab-active" : ""}`}
+            onClick={() => setActiveTab("versions")}
+          >
+            Versions ({overview.history.length})
+          </button>
+          {isAdmin && (
+            <>
+              <button
+                className={`sc-tab ${activeTab === "settings" ? "sc-tab-active" : ""}`}
+                onClick={() => setActiveTab("settings")}
+              >
+                Settings &amp; Whitelist
               </button>
+              <button
+                className={`sc-tab ${activeTab === "members" ? "sc-tab-active" : ""}`}
+                onClick={() => setActiveTab("members")}
+              >
+                Members ({members.length})
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* TAB 1: OVERVIEW */}
+        {activeTab === "overview" && (
+          <>
+            <div className="sc-bento">
+              <div className="sc-card sc-card-hover">
+                <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginBottom: "0.45rem" }}>
+                  ACTIVE HOST
+                </div>
+                <div style={{ fontSize: "1.35rem", fontWeight: 700 }}>
+                  {overview.lock ? overview.lock.hostName : "No active host"}
+                </div>
+                <div style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginTop: "0.35rem" }}>
+                  {overview.lock
+                    ? `Epoch #${overview.lock.epoch} · Acquired ${formatRelativeTime(overview.lock.acquiredAt, nowMs)}`
+                    : overview.sessionState?.mode === "handover"
+                      ? "Handover open — waiting for next host"
+                      : "Start from Desktop app to host"}
+                </div>
+              </div>
+
+              <div className="sc-card sc-card-hover">
+                <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginBottom: "0.45rem" }}>
+                  LATEST CHECKPOINT
+                </div>
+                <div style={{ fontSize: "1.35rem", fontWeight: 700 }}>
+                  {overview.latest ? `v${overview.latest.version}` : "No world yet"}
+                </div>
+                <div style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginTop: "0.35rem" }}>
+                  {overview.latest
+                    ? `${formatBytes(overview.latest.size)} · ${formatRelativeTime(overview.latest.time, nowMs)} by ${overview.latest.hostName}`
+                    : "Import or start a world to create v1"}
+                </div>
+              </div>
+
+              <div className="sc-card sc-card-hover">
+                <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginBottom: "0.45rem" }}>
+                  HEARTBEAT HEALTH
+                </div>
+                <div style={{ fontSize: "1.35rem", fontWeight: 700 }}>
+                  {overview.lock ? formatRelativeTime(overview.lock.lastHeartbeat, nowMs) : "Idle"}
+                </div>
+                <div style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginTop: "0.35rem" }}>
+                  {overview.lock ? "Renewed every 30s · 120s TTL" : "Lock expires automatically on disconnect"}
+                </div>
+              </div>
+
+              <div className="sc-card sc-card-hover">
+                <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginBottom: "0.45rem" }}>
+                  GOOGLE DRIVE STORAGE
+                </div>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}>
+                  <div style={{ fontSize: "1.2rem", fontWeight: 700, color: overview.driveConnected ? "var(--accent-bright)" : "#fcd34d" }}>
+                    {overview.driveConnected ? "Connected" : "Not linked"}
+                  </div>
+                  {isAdmin && !overview.driveConnected && (
+                    <button onClick={handleConnectDrive} className="sc-btn sc-btn-primary sc-btn-sm">
+                      Connect
+                    </button>
+                  )}
+                </div>
+                <div style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginTop: "0.35rem" }}>
+                  drive.file scope · 5-version retention
+                </div>
+              </div>
+            </div>
+
+            {/* Connection & Live Progress Card */}
+            <div className="sc-card" style={{ marginBottom: "1.25rem" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "1rem" }}>
+                <div>
+                  <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginBottom: "0.3rem" }}>
+                    MINECRAFT SERVER ADDRESS (VIA DESKTOP FORWARDER)
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}>
+                    <code style={{ fontSize: "1.15rem", fontWeight: 700, color: "var(--accent-bright)" }}>
+                      127.0.0.1:25570
+                    </code>
+                    <button
+                      className="sc-btn sc-btn-secondary sc-btn-sm"
+                      onClick={() => void copyText("127.0.0.1:25570", "Server address")}
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <div style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginTop: "0.4rem" }}>
+                    {overview.lock
+                      ? `Routing through ${overview.lock.hostName}'s playit tunnel (${overview.lock.address})`
+                      : "Start the SharedCraft Desktop app, then connect Minecraft to 127.0.0.1:25570."}
+                  </div>
+                </div>
+
+                {overview.progress && (
+                  <div style={{ minWidth: 220 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8rem", marginBottom: "0.35rem" }}>
+                      <span style={{ textTransform: "capitalize" }}>{overview.progress.stage}</span>
+                      <span>{overview.progress.percent !== undefined ? `${overview.progress.percent}%` : ""}</span>
+                    </div>
+                    <div style={{ height: 7, borderRadius: 99, background: "var(--surface-3)", overflow: "hidden" }}>
+                      <div
+                        style={{
+                          height: "100%",
+                          width: `${overview.progress.percent ?? 100}%`,
+                          background: "linear-gradient(90deg, #10b981, #34d399)",
+                          transition: "width 0.3s ease",
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* TAB 2: VERSIONS & ROLLBACK */}
+        {activeTab === "versions" && (
+          <div className="sc-card">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem", flexWrap: "wrap", gap: "0.5rem" }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: "1.05rem" }}>World Version History</h2>
+                <p style={{ margin: "0.2rem 0 0", fontSize: "0.84rem", color: "var(--text-muted)" }}>
+                  Last 5 verified world snapshots are retained on Google Drive. Restore publishes an older snapshot as a new latest version.
+                </p>
+              </div>
+              {isOnline && (
+                <span className="sc-badge sc-badge-amber">Unlock session to restore</span>
+              )}
+            </div>
+
+            {overview.history.length === 0 ? (
+              <div style={{ padding: "2rem 0", textAlign: "center", color: "var(--text-muted)" }}>
+                No world versions committed yet.
+              </div>
+            ) : (
+              <div className="sc-table-wrap">
+                <table className="sc-table">
+                  <thead>
+                    <tr>
+                      <th>Version</th>
+                      <th>Host</th>
+                      <th>Size</th>
+                      <th>SHA-256</th>
+                      <th>Committed</th>
+                      {isAdmin && <th>Rollback</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {overview.history.map((h, idx) => (
+                      <tr key={h.version}>
+                        <td>
+                          <strong>v{h.version}</strong>{" "}
+                          {idx === 0 && <span className="sc-badge sc-badge-green">LATEST</span>}
+                        </td>
+                        <td>{h.hostName}</td>
+                        <td>{formatBytes(h.size)}</td>
+                        <td>
+                          <code
+                            style={{ cursor: "pointer", color: "var(--text-muted)" }}
+                            title="Click to copy SHA-256"
+                            onClick={() => void copyText(h.sha256, `v${h.version} SHA-256`)}
+                          >
+                            {h.sha256.slice(0, 12)}…
+                          </code>
+                        </td>
+                        <td title={h.time}>{formatRelativeTime(h.time, nowMs)}</td>
+                        {isAdmin && (
+                          <td>
+                            {confirmRestoreVer === h.version ? (
+                              <div style={{ display: "flex", gap: "0.4rem" }}>
+                                <button
+                                  className="sc-btn sc-btn-primary sc-btn-sm"
+                                  disabled={isOnline}
+                                  onClick={() => void handleRestore(h.version)}
+                                >
+                                  Confirm v{h.version}
+                                </button>
+                                <button
+                                  className="sc-btn sc-btn-secondary sc-btn-sm"
+                                  onClick={() => setConfirmRestoreVer(null)}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                className="sc-btn sc-btn-secondary sc-btn-sm"
+                                disabled={isOnline || idx === 0}
+                                onClick={() => setConfirmRestoreVer(h.version)}
+                              >
+                                Restore
+                              </button>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
-        </div>
-      </section>
-
-      {/* Version History & Restore */}
-      <section style={styles.card}>
-        <h2 style={styles.h2}>Version History {overview.lock && "(unlock to restore)"}</h2>
-        {overview.history.length === 0 ? (
-          <p style={{ color: "#9ba6b2", margin: 0 }}>No world versions committed yet.</p>
-        ) : (
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}>
-            <thead>
-              <tr style={{ textAlign: "left", color: "#9ba6b2", borderBottom: "1px solid #24303c" }}>
-                <th>Version</th><th>Host</th><th>Size</th><th>Time</th>{isAdmin && <th>Action</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {overview.history.map((h) => (
-                <tr key={h.version} style={{ borderBottom: "1px solid #1b242d" }}>
-                  <td>v{h.version}</td>
-                  <td>{h.hostName}</td>
-                  <td>{(h.size / (1024 * 1024)).toFixed(2)} MB</td>
-                  <td>{h.time}</td>
-                  {isAdmin && (
-                    <td>
-                      <button
-                        disabled={Boolean(overview.lock)}
-                        onClick={() => handleRestore(h.version)}
-                        style={styles.btnSecondary}
-                      >
-                        Restore as new
-                      </button>
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
         )}
-      </section>
 
-      {/* Admin-only Settings & Live Whitelist */}
-      {isAdmin && settingsDraft && (
-        <section style={styles.card}>
-          <h2 style={styles.h2}>Settings &amp; Live Whitelist (Admin)</h2>
-          <form onSubmit={handleSaveSettings}>
-            <div style={styles.grid}>
-              <label>
-                MC Version
-                <input
-                  style={styles.input}
-                  value={settingsDraft.mcVersion}
-                  onChange={(e) => setSettingsDraft({ ...settingsDraft, mcVersion: e.target.value })}
-                />
-              </label>
-              <label>
-                Server Type
-                <select
-                  style={styles.input}
-                  value={settingsDraft.serverType}
-                  onChange={(e) =>
-                    setSettingsDraft({
-                      ...settingsDraft,
-                      serverType: e.target.value as Settings["serverType"],
-                    })
-                  }
-                >
-                  <option value="vanilla">vanilla</option>
-                  <option value="fabric">fabric</option>
-                  <option value="paper">paper</option>
-                  <option value="forge">forge</option>
-                </select>
-              </label>
-              <label>
-                Checkpoint Interval (sec)
-                <input
-                  type="number"
-                  min={60}
-                  max={3600}
-                  style={styles.input}
-                  value={settingsDraft.checkpointIntervalSec}
-                  onChange={(e) =>
-                    setSettingsDraft({
-                      ...settingsDraft,
-                      checkpointIntervalSec: Number(e.target.value),
-                    })
-                  }
-                />
-              </label>
+        {/* TAB 3: SETTINGS & LIVE WHITELIST (ADMIN) */}
+        {activeTab === "settings" && isAdmin && settingsDraft && (
+          <form onSubmit={handleSaveSettings} style={{ display: "grid", gap: "1.25rem" }}>
+            <div className="sc-card">
+              <h2 style={{ margin: "0 0 0.85rem", fontSize: "1.05rem" }}>Server Engine &amp; Version</h2>
+              <div className="sc-loader-grid" style={{ marginBottom: "1rem" }}>
+                {LOADER_META.map((loader) => (
+                  <button
+                    key={loader.id}
+                    type="button"
+                    className={`sc-loader-card ${settingsDraft.serverType === loader.id ? "sc-loader-card-active" : ""}`}
+                    onClick={() => setSettingsDraft({ ...settingsDraft, serverType: loader.id })}
+                  >
+                    <div style={{ fontWeight: 700, fontSize: "0.95rem" }}>{loader.label}</div>
+                    <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: "0.2rem" }}>
+                      {loader.desc}
+                    </div>
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.9rem" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.35rem" }}>
+                    Minecraft Version (downgrades are blocked automatically)
+                  </label>
+                  <input
+                    className="sc-input mono"
+                    value={settingsDraft.mcVersion}
+                    onChange={(e) => setSettingsDraft({ ...settingsDraft, mcVersion: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.35rem" }}>
+                    Checkpoint Interval (seconds, 60–3600)
+                  </label>
+                  <input
+                    className="sc-input mono"
+                    type="number"
+                    min={60}
+                    max={3600}
+                    value={settingsDraft.checkpointIntervalSec}
+                    onChange={(e) =>
+                      setSettingsDraft({
+                        ...settingsDraft,
+                        checkpointIntervalSec: Number(e.target.value),
+                      })
+                    }
+                  />
+                </div>
+              </div>
             </div>
-            <label style={{ display: "block", marginTop: "0.75rem" }}>
-              Whitelist (one Minecraft username per line — applied live)
-              <textarea
-                rows={4}
-                style={{ ...styles.input, fontFamily: "monospace" }}
-                value={whitelistText}
-                onChange={(e) => setWhitelistText(e.target.value)}
-              />
-            </label>
-            <button type="submit" style={{ ...styles.btnPrimary, marginTop: "0.75rem" }}>
-              Save Settings &amp; Whitelist
-            </button>
-          </form>
-        </section>
-      )}
 
-      {/* Admin-only Member Management */}
-      {isAdmin && (
-        <section style={styles.card}>
-          <h2 style={styles.h2}>Members &amp; Tokens (Admin)</h2>
-          <form onSubmit={handleCreateMember} style={{ display: "flex", gap: "0.5rem", marginBottom: "1rem", flexWrap: "wrap" }}>
-            <input
-              placeholder="MinecraftName"
-              value={newMcName}
-              onChange={(e) => setNewMcName(e.target.value)}
-              style={{ ...styles.input, width: 180 }}
-              required
-            />
-            <select
-              value={newRole}
-              onChange={(e) => setNewRole(e.target.value as "member" | "admin")}
-              style={{ ...styles.input, width: 110 }}
+            <div className="sc-card">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.75rem", flexWrap: "wrap", gap: "0.5rem" }}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: "1.05rem" }}>Live Offline-UUID Whitelist</h2>
+                  <p style={{ margin: "0.2rem 0 0", fontSize: "0.84rem", color: "var(--text-muted)" }}>
+                    Case-sensitive Minecraft usernames. Running hosts apply changes live with <code>whitelist reload</code>.
+                  </p>
+                </div>
+                <span className="sc-badge sc-badge-green">{settingsDraft.whitelist.length} players</span>
+              </div>
+
+              <div style={{ display: "flex", gap: "0.5rem", marginBottom: "0.9rem" }}>
+                <input
+                  className="sc-input"
+                  placeholder="Add Minecraft username (press Enter)"
+                  value={whitelistInput}
+                  onChange={(e) => setWhitelistInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addWhitelistChip();
+                    }
+                  }}
+                />
+                <button type="button" className="sc-btn sc-btn-secondary" onClick={addWhitelistChip}>
+                  Add
+                </button>
+              </div>
+
+              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", minHeight: 36 }}>
+                {settingsDraft.whitelist.length === 0 ? (
+                  <span style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
+                    No whitelisted players yet.
+                  </span>
+                ) : (
+                  settingsDraft.whitelist.map((name) => (
+                    <span key={name} className="sc-chip">
+                      <span>{name}</span>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${name}`}
+                        onClick={() => removeWhitelistChip(name)}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))
+                )}
+              </div>
+
+              <div style={{ marginTop: "1.25rem", display: "flex", justifyContent: "flex-end" }}>
+                <button type="submit" className="sc-btn sc-btn-primary">
+                  Save Settings &amp; Apply Whitelist
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+
+        {/* TAB 4: MEMBERS & ACCESS (ADMIN) */}
+        {activeTab === "members" && isAdmin && (
+          <div className="sc-card">
+            <h2 style={{ margin: "0 0 0.85rem", fontSize: "1.05rem" }}>Members &amp; Access Tokens</h2>
+
+            <form
+              onSubmit={handleCreateMember}
+              style={{
+                display: "flex",
+                gap: "0.6rem",
+                marginBottom: "1.25rem",
+                flexWrap: "wrap",
+                alignItems: "center",
+              }}
             >
-              <option value="member">member</option>
-              <option value="admin">admin</option>
-            </select>
-            <label style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
-              <input type="checkbox" checked={newCanHost} onChange={(e) => setNewCanHost(e.target.checked)} />
-              Can host
-            </label>
-            <button type="submit" style={styles.btnPrimary}>Add Member</button>
-          </form>
+              <input
+                className="sc-input"
+                style={{ maxWidth: 220 }}
+                placeholder="Exact Minecraft Name"
+                value={newMcName}
+                onChange={(e) => setNewMcName(e.target.value)}
+                required
+              />
+              <select
+                className="sc-select"
+                style={{ maxWidth: 130 }}
+                value={newRole}
+                onChange={(e) => setNewRole(e.target.value as "member" | "admin")}
+              >
+                <option value="member">Member</option>
+                <option value="admin">Admin</option>
+              </select>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", fontSize: "0.88rem", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={newCanHost}
+                  onChange={(e) => setNewCanHost(e.target.checked)}
+                />
+                Can host
+              </label>
+              <button type="submit" className="sc-btn sc-btn-primary">
+                + Add Member
+              </button>
+            </form>
 
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}>
-            <thead>
-              <tr style={{ textAlign: "left", color: "#9ba6b2", borderBottom: "1px solid #24303c" }}>
-                <th>Name</th><th>Role</th><th>Can Host</th><th>Status</th><th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {members.map((m) => (
-                <tr key={m.id} style={{ borderBottom: "1px solid #1b242d" }}>
-                  <td>{m.minecraftName}</td>
-                  <td>{m.role}</td>
-                  <td>{m.canHost ? "Yes" : "No"}</td>
-                  <td>{m.revoked ? "Revoked" : "Active"}</td>
-                  <td style={{ display: "flex", gap: "0.4rem", padding: "0.3rem 0" }}>
-                    <button onClick={() => handleRotate(m.id, m.minecraftName)} style={styles.btnSecondary}>Rotate Token</button>
-                    {!m.revoked && (
-                      <button onClick={() => handleRevoke(m.id)} style={styles.btnDanger}>Revoke</button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
+            <div className="sc-table-wrap">
+              <table className="sc-table">
+                <thead>
+                  <tr>
+                    <th>Player</th>
+                    <th>Role</th>
+                    <th>Hosting</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {members.map((m) => (
+                    <tr key={m.id}>
+                      <td>
+                        <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+                          <span
+                            style={{
+                              width: 30,
+                              height: 30,
+                              borderRadius: 8,
+                              display: "inline-grid",
+                              placeItems: "center",
+                              background: "var(--surface-3)",
+                              fontWeight: 700,
+                              fontSize: "0.8rem",
+                              color: "var(--accent-bright)",
+                            }}
+                          >
+                            {m.minecraftName.slice(0, 2).toUpperCase()}
+                          </span>
+                          <strong>{m.minecraftName}</strong>
+                        </div>
+                      </td>
+                      <td>
+                        <span className={`sc-badge ${m.role === "admin" ? "sc-badge-green" : "sc-badge-neutral"}`}>
+                          {m.role}
+                        </span>
+                      </td>
+                      <td>{m.canHost ? "Allowed" : "Guest only"}</td>
+                      <td>
+                        <span className={`sc-badge ${m.revoked ? "sc-badge-red" : "sc-badge-green"}`}>
+                          {m.revoked ? "Revoked" : "Active"}
+                        </span>
+                      </td>
+                      <td>
+                        <div style={{ display: "flex", gap: "0.45rem" }}>
+                          <button
+                            className="sc-btn sc-btn-secondary sc-btn-sm"
+                            onClick={() => void handleRotate(m.id, m.minecraftName)}
+                          >
+                            Rotate Token
+                          </button>
+                          {!m.revoked && (
+                            <button
+                              className="sc-btn sc-btn-danger sc-btn-sm"
+                              onClick={() => void handleRevoke(m.id, m.minecraftName)}
+                            >
+                              Revoke
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Floating Toast */}
+      {toast && (
+        <div
+          className="sc-toast"
+          style={{
+            borderColor: toast.tone === "err" ? "rgba(239,68,68,0.45)" : "rgba(16,185,129,0.45)",
+          }}
+        >
+          <span
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: "50%",
+              background: toast.tone === "err" ? "var(--danger)" : "var(--accent-bright)",
+            }}
+          />
+          <span>{toast.text}</span>
+        </div>
       )}
-    </main>
+    </>
   );
 }
-
-const styles: Record<string, React.CSSProperties> = {
-  container: { maxWidth: 920, margin: "2rem auto", padding: "0 1rem" },
-  card: {
-    background: "#131b23",
-    border: "1px solid #24303c",
-    borderRadius: 12,
-    padding: "1rem 1.25rem",
-    marginBottom: "1rem",
-  },
-  h2: { margin: "0 0 0.75rem", fontSize: "1.05rem" },
-  grid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.65rem" },
-  input: {
-    width: "100%",
-    boxSizing: "border-box",
-    padding: "0.45rem 0.6rem",
-    borderRadius: 6,
-    border: "1px solid #303d4a",
-    background: "#0b1116",
-    color: "#e6edf3",
-    marginTop: "0.25rem",
-  },
-  btnPrimary: {
-    background: "#22c55e",
-    color: "#052e16",
-    border: "none",
-    borderRadius: 8,
-    padding: "0.5rem 0.95rem",
-    fontWeight: 600,
-    cursor: "pointer",
-  },
-  btnSecondary: {
-    background: "#24303c",
-    color: "#e6edf3",
-    border: "none",
-    borderRadius: 8,
-    padding: "0.4rem 0.75rem",
-    fontWeight: 500,
-    cursor: "pointer",
-  },
-  btnDanger: {
-    background: "#ef4444",
-    color: "#fff",
-    border: "none",
-    borderRadius: 8,
-    padding: "0.4rem 0.75rem",
-    fontWeight: 500,
-    cursor: "pointer",
-  },
-};
