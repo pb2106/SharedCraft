@@ -200,3 +200,27 @@ export interface DriveStatusResponse {
   connectedBy: string | null;
 }
 
+// --- Phase 4: Single-Use Join Ticket Schemas ---
+
+export const RedeemTicketRequestSchema = z.object({
+  ticket: z.string().min(16).max(256),
+  epoch: z.number().int().positive(),
+});
+export type RedeemTicketRequest = z.infer<typeof RedeemTicketRequestSchema>;
+
+export interface IssueTicketResponse {
+  ticket: string;
+  epoch: number;
+  expiresAt: string;
+  hostAddress: string;
+  hostId: string;
+}
+
+export interface RedeemTicketResponse {
+  ok: true;
+  memberId: string;
+  minecraftName: string;
+  epoch: number;
+}
+
+

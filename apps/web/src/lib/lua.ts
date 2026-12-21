@@ -78,3 +78,32 @@ entry.version = version + 1
 redis.call('LPUSH', KEYS[2], cjson.encode(entry))
 return entry.version
 `;
+
+/**
+ * Atomically verifies host lock ownership + epoch, checks ticket existence & epoch match,
+ * and deletes the ticket so it is strictly single-use.
+ *
+ * KEYS[1] = lockKey, KEYS[2] = ticketKey
+ * ARGV[1] = hostMemberId, ARGV[2] = epoch
+ * Returns:
+ *   {1, ticketJson} on success
+ *   {0, "LOCK_LOST"} if caller does not hold active lock/epoch
+ *   {0, "INVALID_TICKET"} if ticket missing, expired, or bound to another epoch
+ */
+export const LUA_REDEEM_TICKET = `
+local rawLock = redis.call('GET', KEYS[1])
+if not rawLock then return {0, 'LOCK_LOST'} end
+local lock = cjson.decode(rawLock)
+if lock.host ~= ARGV[1] or tonumber(lock.epoch) ~= tonumber(ARGV[2]) then
+  return {0, 'LOCK_LOST'}
+end
+local rawTicket = redis.call('GET', KEYS[2])
+if not rawTicket then return {0, 'INVALID_TICKET'} end
+redis.call('DEL', KEYS[2])
+local ticket = cjson.decode(rawTicket)
+if tonumber(ticket.epoch) ~= tonumber(ARGV[2]) then
+  return {0, 'INVALID_TICKET'}
+end
+return {1, rawTicket}
+`;
+

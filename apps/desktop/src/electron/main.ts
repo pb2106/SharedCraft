@@ -3,6 +3,10 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, ipcMain, shell } from "electron";
+import { DEFAULT_FORWARDER_PORT, DEFAULT_GATE_PORT } from "@sharedcraft/shared";
+import { LocalForwarderServer } from "../network/forwarder";
+import { HostGateServer } from "../network/gate";
+import { getPlayitSetupGuide } from "../network/playit";
 import { createHttpCoordinatorClient, HostSessionManager } from "../server/session";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -26,6 +30,8 @@ const DEFAULT_CONFIG: DesktopUserConfig = {
 
 let mainWindow: BrowserWindow | null = null;
 let activeSession: HostSessionManager | null = null;
+let activeGate: HostGateServer | null = null;
+let activeForwarder: LocalForwarderServer | null = null;
 
 function getConfigPath(): string {
   return path.join(app.getPath("userData"), "config.json");
@@ -51,11 +57,26 @@ async function saveConfig(partial: Partial<DesktopUserConfig>): Promise<DesktopU
   return next;
 }
 
+function sendLog(line: string): void {
+  mainWindow?.webContents.send("sharedcraft:log", { stream: "stdout", type: "log", line });
+}
+
+async function stopNetworking(): Promise<void> {
+  if (activeForwarder) {
+    await activeForwarder.stop().catch(() => {});
+    activeForwarder = null;
+  }
+  if (activeGate) {
+    await activeGate.stop().catch(() => {});
+    activeGate = null;
+  }
+}
+
 function createWindow(): void {
   const iconPath = path.resolve(__dirname, "../../assets/icon.jpg");
   mainWindow = new BrowserWindow({
-    width: 820,
-    height: 680,
+    width: 880,
+    height: 760,
     title: "SharedCraft",
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
@@ -78,8 +99,12 @@ function registerIpcHandlers(): void {
     return {
       ...cfg,
       hasToken: Boolean(cfg.memberToken),
-      memberToken: "", // Never echo secret token back to renderer unnecessarily
+      memberToken: "",
     };
+  });
+
+  ipcMain.handle("sharedcraft:get-playit-guide", async () => {
+    return getPlayitSetupGuide(process.platform);
   });
 
   ipcMain.handle("sharedcraft:save-config", async (_event, partial: Partial<DesktopUserConfig>) => {
@@ -105,7 +130,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle("sharedcraft:open-external", async (_event, url: string) => {
-    if (url === "https://aka.ms/MinecraftEULA") {
+    if (url === "https://aka.ms/MinecraftEULA" || url === "https://playit.gg/download") {
       await shell.openExternal(url);
     }
   });
@@ -113,13 +138,13 @@ function registerIpcHandlers(): void {
   ipcMain.handle("sharedcraft:start-session", async () => {
     const cfg = await loadConfig();
     if (!cfg.eulaAccepted) {
-      throw new Error("You must accept the Mojang Minecraft EULA before starting the server.");
+      throw new Error("You must accept the Mojang Minecraft EULA before starting.");
     }
     if (!cfg.coordinatorUrl || !cfg.memberToken) {
       throw new Error("Configure Coordinator URL and Member Token first.");
     }
-    if (activeSession) {
-      throw new Error("A session is already running.");
+    if (activeSession || activeForwarder) {
+      throw new Error("A session is already active.");
     }
 
     const dataRoot = path.join(app.getPath("userData"), "data");
@@ -131,7 +156,7 @@ function registerIpcHandlers(): void {
     const session = new HostSessionManager({
       coordinator,
       mcVersion: cfg.mcVersion || "1.21.4",
-      hostAddress: cfg.hostAddress || "127.0.0.1:25565",
+      hostAddress: cfg.hostAddress || `127.0.0.1:${DEFAULT_GATE_PORT}`,
       eulaAccepted: cfg.eulaAccepted,
       serverDir: path.join(dataRoot, "server"),
       cacheDir: path.join(dataRoot, "cache"),
@@ -146,22 +171,48 @@ function registerIpcHandlers(): void {
       },
     });
 
-    activeSession = session;
     try {
       const res = await session.startSession();
-      if (res.role === "guest") {
-        activeSession = null;
+      const isHost = res.role === "host";
+
+      if (isHost) {
+        activeSession = session;
+        activeGate = new HostGateServer({
+          listenPort: DEFAULT_GATE_PORT,
+          getActiveEpoch: () => session.getActiveEpoch(),
+          redeemTicket: (ticket, epoch) => coordinator.redeemTicket(ticket, epoch),
+          onAccept: ({ minecraftName, nextState }) =>
+            sendLog(`[Gate] Accepted ${minecraftName} (state=${nextState})`),
+          onReject: (reason) => sendLog(`[Gate] Rejected connection: ${reason}`),
+        });
+        await activeGate.start();
+        sendLog(`[Gate] Listening on :${DEFAULT_GATE_PORT}`);
       }
+
+      if (isHost || res.lock) {
+        activeForwarder = new LocalForwarderServer({
+          listenPort: DEFAULT_FORWARDER_PORT,
+          localGatePort: DEFAULT_GATE_PORT,
+          isLocalHost: () => activeSession !== null,
+          issueTicket: () => coordinator.issueTicket(),
+          onError: (err) => sendLog(`[Forwarder] ${err.message}`),
+        });
+        await activeForwarder.start();
+        sendLog(`[Forwarder] Connect Minecraft to 127.0.0.1:${DEFAULT_FORWARDER_PORT}`);
+      }
+
       return res;
     } catch (err) {
+      await stopNetworking();
       activeSession = null;
       throw err;
     }
   });
 
   ipcMain.handle("sharedcraft:stop-session", async () => {
+    await stopNetworking();
     if (!activeSession) {
-      throw new Error("No active host session to stop.");
+      return { stoppedGuest: true };
     }
     const session = activeSession;
     try {
@@ -182,6 +233,7 @@ app.whenReady().then(() => {
 });
 
 app.on("window-all-closed", () => {
+  void stopNetworking();
   if (process.platform !== "darwin") {
     app.quit();
   }

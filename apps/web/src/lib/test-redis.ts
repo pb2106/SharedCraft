@@ -1,5 +1,5 @@
 import type Redis from "ioredis";
-import { LUA_COMMIT, LUA_HEARTBEAT, LUA_JOIN, LUA_RELEASE } from "./lua";
+import { LUA_COMMIT, LUA_HEARTBEAT, LUA_JOIN, LUA_REDEEM_TICKET, LUA_RELEASE } from "./lua";
 import type { RedisAdapter } from "./redis";
 
 /**
@@ -218,6 +218,25 @@ export function createMemoryRedisAdapter(nowMs: () => number = () => Date.now())
         list.unshift(JSON.stringify(entry));
         lists.set(historyKey!, list);
         return (version + 1) as T;
+      }
+
+      if (script === LUA_REDEEM_TICKET) {
+        const [lockKey, ticketKey] = keys;
+        const [hostMemberId, epoch] = args;
+        const rawLock = getStringSync(lockKey!);
+        if (!rawLock) return [0, "LOCK_LOST"] as T;
+        const lock = JSON.parse(rawLock) as { host: string; epoch: number };
+        if (lock.host !== String(hostMemberId) || Number(lock.epoch) !== Number(epoch)) {
+          return [0, "LOCK_LOST"] as T;
+        }
+        const rawTicket = getStringSync(ticketKey!);
+        if (!rawTicket) return [0, "INVALID_TICKET"] as T;
+        strings.delete(ticketKey!);
+        const ticket = JSON.parse(rawTicket) as { epoch: number };
+        if (Number(ticket.epoch) !== Number(epoch)) {
+          return [0, "INVALID_TICKET"] as T;
+        }
+        return [1, rawTicket] as T;
       }
 
       throw new Error("Unsupported Lua script in memory test adapter");

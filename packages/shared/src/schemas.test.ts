@@ -99,3 +99,16 @@ describe("API request schemas", () => {
     expect(CreateMemberRequestSchema.safeParse({ minecraftName: "bad name!" }).success).toBe(false);
   });
 });
+
+import { offlinePlayerUuid } from "./index";
+
+describe("offlinePlayerUuid", () => {
+  it("matches Minecraft Java Edition UUID v3 of OfflinePlayer:<name> and is case-sensitive", () => {
+    expect(offlinePlayerUuid("Notch")).toBe("b50ad385-829d-3141-a216-7e7d7539ba7f");
+    expect(offlinePlayerUuid("Notch")).not.toBe(offlinePlayerUuid("notch"));
+    // Version 3 nibble and RFC 4122 variant nibble
+    expect(offlinePlayerUuid("AliceMC")[14]).toBe("3");
+    expect(["8", "9", "a", "b"]).toContain(offlinePlayerUuid("AliceMC")[19]);
+  });
+});
+

@@ -2,7 +2,7 @@
 
 SharedCraft lets a small friend group share a single **Minecraft Java** world where **any permitted member can host** from their own PC—no paid 24/7 server required.
 
-> **Current Status:** **Phase 1 (Coordinator API)**, **Phase 2 (Google Drive Storage)**, and **Phase 3 (Vanilla Server Runner & Electron UI)** are complete. Phases 4–7 (playit gate/forwarder, anti-crash/takeover, web dashboard, and modded loaders) will be added phase by phase and documented here as each lands.
+> **Current Status:** **Phase 1 (Coordinator API)**, **Phase 2 (Google Drive Storage)**, **Phase 3 (Vanilla Server Runner & Electron UI)**, and **Phase 4 (Gate, Forwarder & playit.gg)** are complete. Phases 5–7 (anti-crash/takeover, web dashboard, and modded loaders) will be added phase by phase and documented here as each lands.
 
 ---
 
@@ -323,12 +323,45 @@ pnpm start:desktop
 
 ---
 
+### Phase 4: Gate, Forwarder, Tickets & playit.gg Setup
+
+#### How players connect (Host & Guests)
+1. Click **Start / Join Session** in the SharedCraft Desktop app.
+2. Open Minecraft Java Edition -> **Multiplayer** -> **Add Server** -> Server Address: **`127.0.0.1:25570`**.
+3. For every connection to `127.0.0.1:25570`, the local forwarder requests a fresh **single-use 30-second join ticket** (`POST /api/tickets`) bound to your member identity and the active lock epoch, prepends the `SCT1` ticket preamble, and connects to:
+   - `127.0.0.1:25565` directly if you are the host, or
+   - the active host's playit.gg address if you are a guest.
+4. The host's Gate (`:25565`) redeems the ticket atomically (`POST /api/tickets/redeem`), parses the Minecraft Handshake & Login Start packets, verifies the **case-sensitive username** matches your member account, strips the `SCT1` preamble, and forwards clean Minecraft traffic to `127.0.0.1:25566`.
+5. Direct connections to the playit.gg address (missing `SCT1` ticket), wrong usernames/casing, slow connections, and oversized handshakes are immediately dropped. Long-term member tokens **never** cross the tunnel.
+
+#### Manual playit.gg Setup (Required once per potential host)
+Point your playit.gg Minecraft Java TCP tunnel to **local port `25565`** (SharedCraft's Gate—**never** `25566`). The Desktop UI also displays these steps automatically for your OS:
+
+- **macOS (Apple Silicon & Intel)**:
+  1. **Official macOS Universal `.pkg` installer** *(recommended)*: Download from [playit.gg/download](https://playit.gg/download) to install `playit.app` + `playitd` background LaunchAgent (or use the portable `playit-macos-universal.tar.gz`). Create a Minecraft Java TCP tunnel pointing to `127.0.0.1:25565`.
+  2. **Official Docker container**:
+     ```bash
+     docker run -d --name playit --restart unless-stopped \
+       -e SECRET_KEY=YOUR_PLAYIT_AGENT_SECRET \
+       ghcr.io/playit-cloud/playit-agent:latest
+     ```
+     Point the tunnel's local target in your playit.gg dashboard to `host.docker.internal:25565`.
+  3. **Manual address**: Paste any existing `*.gl.joinmc.link` (or custom TCP tunnel) forwarding to `:25565` into SharedCraft and click **Save Settings**.
+- **Windows**: Download the official Windows installer/binary from [playit.gg/download](https://playit.gg/download), claim the agent, add a Minecraft Java TCP tunnel to `127.0.0.1:25565`, and save the assigned address in SharedCraft.
+- **Linux**: Install the official `.deb` / apt package / binary from [playit.gg/download](https://playit.gg/download), or run Docker with `--network host` (`ghcr.io/playit-cloud/playit-agent:latest`), pointing to `127.0.0.1:25565`.
+
+#### New API Endpoints (Phase 4)
+- `POST /api/tickets` — Authenticated member requests a single-use 30s join ticket for the active lock epoch.
+- `POST /api/tickets/redeem` — Active host gate atomically redeems `{ "ticket": "tkt_...", "epoch": 1 }`.
+
+---
+
 ## 6. Roadmap
 
 - [x] **Phase 1**: Monorepo layout & atomic coordinator API
 - [x] **Phase 2**: Google Drive storage (admin OAuth, short-lived tokens, resumable streaming zip sync, SHA-256 verification, backups, 5-version retention)
 - [x] **Phase 3**: Vanilla Minecraft server runner, Java auto-detection/download, EULA UI, start/stop sync lifecycle
-- [ ] **Phase 4**: Single-use join tickets, local forwarder (`127.0.0.1:25570`), host gate (`:25565`), offline UUID whitelist, playit.gg setup
+- [x] **Phase 4**: Single-use join tickets, local forwarder (`127.0.0.1:25570`), host gate (`:25565`), offline UUID whitelist, playit.gg setup
 - [ ] **Phase 5**: Heartbeat fail-stop (`90s`), live checkpoints (`save-off`/`save-all flush`/`save-on`), crash recovery, host handover & takeover
 - [ ] **Phase 6**: Admin dashboard, live whitelist & settings, version restore, single-player world import wizard
 - [ ] **Phase 7**: Fabric, Paper & Forge support, mod/plugin sync, cross-OS CI installers (Windows, Linux, macOS Intel & Apple Silicon), log redaction & export

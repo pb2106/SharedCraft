@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import {
   APP_VERSION_HEADER,
   CommitRequestSchema,
@@ -7,16 +8,20 @@ import {
   JoinRequestSchema,
   LOCK_TTL_MS,
   MIN_APP_VERSION,
+  RedeemTicketRequestSchema,
   ReleaseRequestSchema,
+  TICKET_TTL_MS,
   isAppVersionSupported,
   type ApiErrorResponse,
   type CommitResponse,
   type CreateMemberResponse,
   type HeartbeatResponse,
   type HistoryEntry,
+  type IssueTicketResponse,
   type JoinResponse,
   type Lock,
   type MemberRecord,
+  type RedeemTicketResponse,
   type ReleaseResponse,
   type StatusResponse,
 } from "@sharedcraft/shared";
@@ -32,7 +37,7 @@ import {
   startAdminDriveOAuth,
   type DriveProvider,
 } from "./drive";
-import { LUA_COMMIT, LUA_HEARTBEAT, LUA_JOIN, LUA_RELEASE } from "./lua";
+import { LUA_COMMIT, LUA_HEARTBEAT, LUA_JOIN, LUA_REDEEM_TICKET, LUA_RELEASE } from "./lua";
 import { createMember, listMembers, revokeMember } from "./members";
 import {
   extractClientIp,
@@ -600,4 +605,112 @@ export async function handleDriveToken(req: Request, deps: CoordinatorDeps = get
     return errorResponse(502, message, { code: "DRIVE_TOKEN_ERROR" }, guard.headers);
   }
 }
+
+// --- Phase 4: Single-Use Join Ticket Handlers ---
+
+export async function handleIssueTicket(
+  req: Request,
+  deps: CoordinatorDeps = getDefaultDeps()
+): Promise<Response> {
+  const guard = await guardRequest(req, "ticket", deps);
+  if (!guard.ok) return guard.response;
+
+  const rawLock = await deps.redis.get(REDIS_KEYS.LOCK);
+  const lock = parseJsonValue<Lock>(rawLock);
+  if (!lock) {
+    return errorResponse(
+      409,
+      "No active host session is running right now.",
+      { code: "NO_ACTIVE_HOST" },
+      guard.headers
+    );
+  }
+
+  const ticket = `tkt_${crypto.randomBytes(24).toString("base64url")}`;
+  const expiresAt = new Date(deps.now().getTime() + TICKET_TTL_MS).toISOString();
+
+  await deps.redis.set(
+    `${REDIS_KEYS.TICKET_PREFIX}${ticket}`,
+    JSON.stringify({
+      memberId: guard.member.id,
+      minecraftName: guard.member.minecraftName,
+      epoch: lock.epoch,
+      issuedAt: deps.now().toISOString(),
+    }),
+    { px: TICKET_TTL_MS }
+  );
+
+  const body: IssueTicketResponse = {
+    ticket,
+    epoch: lock.epoch,
+    expiresAt,
+    hostAddress: lock.address,
+    hostId: lock.host,
+  };
+  return jsonResponse(body, 200, guard.headers);
+}
+
+export async function handleRedeemTicket(
+  req: Request,
+  deps: CoordinatorDeps = getDefaultDeps()
+): Promise<Response> {
+  const guard = await guardRequest(req, "ticket", deps);
+  if (!guard.ok) return guard.response;
+
+  const parsedBody = await parseJsonBody(req);
+  if (!parsedBody.ok) return parsedBody.response;
+
+  const validated = RedeemTicketRequestSchema.safeParse(parsedBody.data);
+  if (!validated.success) {
+    return errorResponse(
+      400,
+      "Invalid ticket redemption payload",
+      { code: "VALIDATION_ERROR", details: validated.error.flatten() },
+      guard.headers
+    );
+  }
+
+  const { ticket, epoch } = validated.data;
+  const [ok, payload] = await deps.redis.eval<[number, string]>(
+    LUA_REDEEM_TICKET,
+    [REDIS_KEYS.LOCK, `${REDIS_KEYS.TICKET_PREFIX}${ticket}`],
+    [guard.member.id, epoch]
+  );
+
+  if (ok !== 1) {
+    if (payload === "LOCK_LOST") {
+      return errorResponse(
+        403,
+        "Only the active host with the current epoch can redeem tickets.",
+        { code: "LOCK_LOST" },
+        guard.headers
+      );
+    }
+    return errorResponse(
+      401,
+      "Join ticket is invalid, expired, already used, or bound to a different epoch.",
+      { code: "INVALID_TICKET" },
+      guard.headers
+    );
+  }
+
+  const ticketData = parseJsonValue<{
+    memberId: string;
+    minecraftName: string;
+    epoch: number;
+  }>(payload);
+
+  if (!ticketData) {
+    return errorResponse(401, "Corrupted ticket payload", { code: "INVALID_TICKET" }, guard.headers);
+  }
+
+  const body: RedeemTicketResponse = {
+    ok: true,
+    memberId: ticketData.memberId,
+    minecraftName: ticketData.minecraftName,
+    epoch: ticketData.epoch,
+  };
+  return jsonResponse(body, 200, guard.headers);
+}
+
 

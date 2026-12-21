@@ -11,6 +11,9 @@ const startBtn = document.getElementById("startBtn");
 const stopBtn = document.getElementById("stopBtn");
 const statusText = document.getElementById("statusText");
 const logsEl = document.getElementById("logs");
+const osLabel = document.getElementById("osLabel");
+const playitGuideEl = document.getElementById("playitGuide");
+const playitDownloadLink = document.getElementById("playitDownloadLink");
 
 let running = false;
 
@@ -24,8 +27,43 @@ function updateButtons() {
   stopBtn.disabled = !running;
 }
 
+function renderPlayitGuide(guide) {
+  osLabel.textContent = guide.platform;
+  playitGuideEl.innerHTML = "";
+  for (const method of guide.methods) {
+    const details = document.createElement("details");
+    if (method.id === "official") details.open = true;
+    const summary = document.createElement("summary");
+    summary.style.cursor = "pointer";
+    summary.style.fontWeight = "600";
+    summary.style.marginTop = "0.35rem";
+    summary.textContent = method.title;
+    details.appendChild(summary);
+
+    const ol = document.createElement("ol");
+    ol.style.margin = "0.35rem 0 0.5rem 1.25rem";
+    for (const step of method.steps) {
+      const li = document.createElement("li");
+      li.textContent = step;
+      ol.appendChild(li);
+    }
+    details.appendChild(ol);
+
+    if (method.command) {
+      const pre = document.createElement("pre");
+      pre.style.background = "#05080b";
+      pre.style.padding = "0.5rem";
+      pre.style.borderRadius = "6px";
+      pre.style.overflowX = "auto";
+      pre.textContent = method.command;
+      details.appendChild(pre);
+    }
+    playitGuideEl.appendChild(details);
+  }
+}
+
 async function init() {
-  const cfg = await api.getConfig();
+  const [cfg, guide] = await Promise.all([api.getConfig(), api.getPlayitGuide()]);
   coordinatorUrlEl.value = cfg.coordinatorUrl || "";
   hostAddressEl.value = cfg.hostAddress || "";
   mcVersionEl.value = cfg.mcVersion || "1.21.4";
@@ -33,12 +71,18 @@ async function init() {
     memberTokenEl.placeholder = "(token saved — leave blank to keep)";
   }
   eulaCheck.checked = Boolean(cfg.eulaAccepted);
+  renderPlayitGuide(guide);
   updateButtons();
 }
 
 eulaLink.addEventListener("click", (e) => {
   e.preventDefault();
-  api.openEulaLink();
+  api.openExternalLink("https://aka.ms/MinecraftEULA");
+});
+
+playitDownloadLink.addEventListener("click", (e) => {
+  e.preventDefault();
+  api.openExternalLink("https://playit.gg/download");
 });
 
 eulaCheck.addEventListener("change", async () => {

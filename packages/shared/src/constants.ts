@@ -13,3 +13,7 @@ export const DEFAULT_SERVER_PORT = 25566;
 export const DEFAULT_FORWARDER_PORT = 25570;
 
 export const MAX_RETAINED_VERSIONS = 5;
+
+export const TICKET_TTL_MS = 30_000; // 30 seconds, single-use
+export const TICKET_PREAMBLE_MAGIC = "SCT1";
+

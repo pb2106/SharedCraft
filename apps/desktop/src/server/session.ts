@@ -8,8 +8,10 @@ import {
   type CommitResponse,
   type DriveTokenPurpose,
   type DriveTokenResponse,
+  type IssueTicketResponse,
   type JoinResponse,
   type Lock,
+  type RedeemTicketResponse,
   type ReleaseResponse,
 } from "@sharedcraft/shared";
 import { resumableDownload, resumableUpload, type TransferProgress } from "../storage/drive-client";
@@ -25,6 +27,8 @@ export interface CoordinatorClient {
   getDriveToken(purpose: DriveTokenPurpose, epoch?: number): Promise<DriveTokenResponse>;
   commit(payload: CommitRequest): Promise<CommitResponse>;
   release(epoch: number): Promise<ReleaseResponse>;
+  issueTicket?: () => Promise<IssueTicketResponse>;
+  redeemTicket?: (ticket: string, epoch: number) => Promise<RedeemTicketResponse>;
 }
 
 export function createHttpCoordinatorClient(options: {
@@ -32,7 +36,7 @@ export function createHttpCoordinatorClient(options: {
   token: string;
   appVersion?: string;
   fetchImpl?: typeof fetch;
-}): CoordinatorClient {
+}): CoordinatorClient & Required<Pick<CoordinatorClient, "issueTicket" | "redeemTicket">> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
   const appVersion = options.appVersion ?? MIN_APP_VERSION;
@@ -69,6 +73,12 @@ export function createHttpCoordinatorClient(options: {
     },
     release(epoch: number) {
       return postJson<ReleaseResponse>("/api/release", { epoch });
+    },
+    issueTicket() {
+      return postJson<IssueTicketResponse>("/api/tickets", {});
+    },
+    redeemTicket(ticket: string, epoch: number) {
+      return postJson<RedeemTicketResponse>("/api/tickets/redeem", { ticket, epoch });
     },
   };
 }

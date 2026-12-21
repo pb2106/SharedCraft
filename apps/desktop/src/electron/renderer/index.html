@@ -120,14 +120,22 @@
         </span>
       </label>
       <div style="margin-top: 0.9rem; display: flex; gap: 0.75rem; align-items: center">
-        <button id="startBtn" class="btn-primary" disabled>Start Session</button>
+        <button id="startBtn" class="btn-primary" disabled>Start / Join Session</button>
         <button id="stopBtn" class="btn-danger" disabled>Stop &amp; Sync</button>
-        <span id="statusText" style="color: #9ba6b2; font-size: 0.9rem">Idle</span>
+        <span id="statusText" style="color: #9ba6b2; font-size: 0.9rem">Idle — connect Minecraft to <code>127.0.0.1:25570</code> once active</span>
       </div>
     </div>
 
     <div class="card">
-      <label>Server &amp; Sync Logs</label>
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem">
+        <label style="margin: 0">playit.gg Host Tunnel Setup (<span id="osLabel">...</span> — target local port <code>25565</code>)</label>
+        <a id="playitDownloadLink" href="#">playit.gg/download</a>
+      </div>
+      <div id="playitGuide" style="font-size: 0.85rem; color: #c9d1d9"></div>
+    </div>
+
+    <div class="card">
+      <label>Server, Gate &amp; Sync Logs</label>
       <div id="logs"></div>
     </div>
 
