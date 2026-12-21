@@ -2,7 +2,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import type { ModEntry, ServerType } from "@sharedcraft/shared";
-import { computeFileHash, downloadAndVerifyFile } from "./vanilla";
+import { computeFileHash, downloadAndVerifyFile } from "./vanilla.js";
 
 export interface SyncModsResult {
   targetDir: string | null;

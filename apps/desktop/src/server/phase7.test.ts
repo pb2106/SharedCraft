@@ -5,17 +5,17 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { TAG_COMPOUND, TAG_STRING, writeGzippedNbt, type NbtCompound } from "../storage/nbt";
-import { installWorldBundleFromZip, zipWorldBundle } from "../storage/world-bundle";
+import { TAG_COMPOUND, TAG_STRING, writeGzippedNbt, type NbtCompound } from "../storage/nbt.js";
+import { installWorldBundleFromZip, zipWorldBundle } from "../storage/world-bundle.js";
 import {
   FabricServerAdapter,
   ForgeServerAdapter,
   PaperServerAdapter,
   SHAREDCRAFT_USER_AGENT,
-} from "./loaders";
-import { syncModsAndPlugins } from "./mods-sync";
-import { redactSecrets, SessionLogger } from "./session-logger";
-import { compareMcVersions, guardWorldVersionTransition } from "./version-guard";
+} from "./loaders.js";
+import { syncModsAndPlugins } from "./mods-sync.js";
+import { redactSecrets, SessionLogger } from "./session-logger.js";
+import { compareMcVersions, guardWorldVersionTransition } from "./version-guard.js";
 
 describe("Phase 7 Loaders, Mod Sync, Version Guard, Log Redaction & Cross-OS World Transfer", () => {
   let mockServer: http.Server;

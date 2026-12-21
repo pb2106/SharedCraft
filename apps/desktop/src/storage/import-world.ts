@@ -3,10 +3,10 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { offlinePlayerUuid } from "@sharedcraft/shared";
-import type { CoordinatorClient } from "../server/session";
-import { resumableUpload, type TransferProgress } from "./drive-client";
-import { parseNbtBuffer, TAG_COMPOUND, TAG_STRING, writeGzippedNbt, type NbtCompound } from "./nbt";
-import { zipWorldBundle } from "./world-bundle";
+import type { CoordinatorClient } from "../server/session.js";
+import { resumableUpload, type TransferProgress } from "./drive-client.js";
+import { parseNbtBuffer, TAG_COMPOUND, TAG_STRING, writeGzippedNbt, type NbtCompound } from "./nbt.js";
+import { zipWorldBundle } from "./world-bundle.js";
 
 export interface ValidatedWorldInfo {
   worldDir: string;

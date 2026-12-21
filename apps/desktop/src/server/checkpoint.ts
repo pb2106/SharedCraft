@@ -1,10 +1,10 @@
 import crypto from "node:crypto";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { resumableUpload, type TransferProgress } from "../storage/drive-client";
-import { discoverWorldFolders, zipWorldBundle } from "../storage/world-bundle";
-import type { MinecraftServerRunner } from "./runner";
-import type { CoordinatorClient } from "./session";
+import { resumableUpload, type TransferProgress } from "../storage/drive-client.js";
+import { discoverWorldFolders, zipWorldBundle } from "../storage/world-bundle.js";
+import type { MinecraftServerRunner } from "./runner.js";
+import type { CoordinatorClient } from "./session.js";
 
 export interface CheckpointOptions {
   runner: MinecraftServerRunner;

@@ -20,18 +20,18 @@ import {
   type ReleaseResponse,
   type StatusResponse,
 } from "@sharedcraft/shared";
-import { resumableDownload, resumableUpload, type TransferProgress } from "../storage/drive-client";
-import { installWorldBundleFromZip, zipWorldBundle } from "../storage/world-bundle";
-import { runLiveCheckpoint, type CheckpointResult } from "./checkpoint";
-import { writeEulaFile, writeServerProperties } from "./config";
-import { HeartbeatMonitor, type HeartbeatLossReason } from "./heartbeat";
-import { ensureJavaRuntime } from "./java";
-import { LocalStateStore } from "./local-state";
-import { recoverUnsyncedChanges, type RecoveryOutcome } from "./recovery";
-import { MinecraftServerRunner, type ParsedLogEvent } from "./runner";
-import type { ServerTypeAdapter } from "./types";
-import { VanillaServerAdapter } from "./vanilla";
-import { guardWorldVersionTransition } from "./version-guard";
+import { resumableDownload, resumableUpload, type TransferProgress } from "../storage/drive-client.js";
+import { installWorldBundleFromZip, zipWorldBundle } from "../storage/world-bundle.js";
+import { runLiveCheckpoint, type CheckpointResult } from "./checkpoint.js";
+import { writeEulaFile, writeServerProperties } from "./config.js";
+import { HeartbeatMonitor, type HeartbeatLossReason } from "./heartbeat.js";
+import { ensureJavaRuntime } from "./java.js";
+import { LocalStateStore } from "./local-state.js";
+import { recoverUnsyncedChanges, type RecoveryOutcome } from "./recovery.js";
+import { MinecraftServerRunner, type ParsedLogEvent } from "./runner.js";
+import type { ServerTypeAdapter } from "./types.js";
+import { VanillaServerAdapter } from "./vanilla.js";
+import { guardWorldVersionTransition } from "./version-guard.js";
 
 export interface CoordinatorClient {
   status?: () => Promise<StatusResponse>;

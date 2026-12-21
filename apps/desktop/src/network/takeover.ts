@@ -1,5 +1,5 @@
 import type { Lock, StatusResponse } from "@sharedcraft/shared";
-import type { LocalForwarderServer } from "./forwarder";
+import type { LocalForwarderServer } from "./forwarder.js";
 
 export interface TakeoverWatcherOptions {
   canHost: boolean;

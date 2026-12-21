@@ -3,7 +3,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import archiver from "archiver";
-import { computeFileSha256, extractWorldZip, type ZipWorldResult } from "./zip";
+import { computeFileSha256, extractWorldZip, type ZipWorldResult } from "./zip.js";
 
 /**
  * Discovers all world folders inside `serverDir` for a given `levelName`:

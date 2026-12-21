@@ -6,8 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import archiver from "archiver";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { syncDownloadWorld, syncUploadWorld } from "./world-sync";
-import { extractWorldZip, resolveSafeZipEntryPath, zipWorldDirectory } from "./zip";
+import { syncDownloadWorld, syncUploadWorld } from "./world-sync.js";
+import { extractWorldZip, resolveSafeZipEntryPath, zipWorldDirectory } from "./zip.js";
 
 interface StoredFile {
   id: string;

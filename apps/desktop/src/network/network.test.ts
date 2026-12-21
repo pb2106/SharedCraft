@@ -5,9 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { offlinePlayerUuid, type IssueTicketResponse, type RedeemTicketResponse } from "@sharedcraft/shared";
-import { writeWhitelistFile } from "../server/whitelist";
-import { LocalForwarderServer } from "./forwarder";
-import { HostGateServer } from "./gate";
+import { writeWhitelistFile } from "../server/whitelist.js";
+import { LocalForwarderServer } from "./forwarder.js";
+import { HostGateServer } from "./gate.js";
 import {
   buildHandshakePacket,
   buildLoginStartPacket,
@@ -15,8 +15,8 @@ import {
   parseMinecraftHandshake,
   parseMinecraftLoginStart,
   tryReadPacketFrame,
-} from "./mc-protocol";
-import { getPlayitSetupGuide, parseHostPort } from "./playit";
+} from "./mc-protocol.js";
+import { getPlayitSetupGuide, parseHostPort } from "./playit.js";
 
 /**
  * Fake local Minecraft server on 127.0.0.1:<ephemeral> that echoes back

@@ -6,11 +6,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { CommitRequest, DriveTokenPurpose, HistoryEntry, Lock } from "@sharedcraft/shared";
-import { parseServerProperties, writeEulaFile, writeServerProperties } from "./config";
-import { detectSystemJava, mapPlatformForAdoptium, parseJavaMajorVersion } from "./java";
-import { MinecraftServerRunner, parseServerLogLine } from "./runner";
-import { HostSessionManager, type CoordinatorClient } from "./session";
-import { VanillaServerAdapter } from "./vanilla";
+import { parseServerProperties, writeEulaFile, writeServerProperties } from "./config.js";
+import { detectSystemJava, mapPlatformForAdoptium, parseJavaMajorVersion } from "./java.js";
+import { MinecraftServerRunner, parseServerLogLine } from "./runner.js";
+import { HostSessionManager, type CoordinatorClient } from "./session.js";
+import { VanillaServerAdapter } from "./vanilla.js";
 
 /**
  * Minimal in-memory Coordinator + Mock Drive HTTP server for full PC A -> PC B Phase 3 acceptance test.

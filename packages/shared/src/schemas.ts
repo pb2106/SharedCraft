@@ -3,7 +3,7 @@ import {
   DEFAULT_CHECKPOINT_INTERVAL_SEC,
   MAX_CHECKPOINT_INTERVAL_SEC,
   MIN_CHECKPOINT_INTERVAL_SEC,
-} from "./constants";
+} from "./constants.js";
 
 export const MinecraftNameSchema = z
   .string()

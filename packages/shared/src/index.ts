@@ -1,5 +1,5 @@
-export * from "./constants";
-export * from "./semver";
-export * from "./schemas";
-export * from "./offline-uuid";
+export * from "./constants.js";
+export * from "./semver.js";
+export * from "./schemas.js";
+export * from "./offline-uuid.js";
 

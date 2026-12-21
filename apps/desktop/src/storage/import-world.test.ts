@@ -6,9 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { offlinePlayerUuid, type CommitRequest, type DriveTokenPurpose, type HistoryEntry, type Lock } from "@sharedcraft/shared";
-import type { CoordinatorClient } from "../server/session";
-import { syncWhitelistLive } from "../server/whitelist";
-import { importSinglePlayerWorld, validateSinglePlayerWorld } from "./import-world";
+import type { CoordinatorClient } from "../server/session.js";
+import { syncWhitelistLive } from "../server/whitelist.js";
+import { importSinglePlayerWorld, validateSinglePlayerWorld } from "./import-world.js";
 import {
   parseNbtBuffer,
   TAG_BYTE,
@@ -20,8 +20,8 @@ import {
   writeGzippedNbt,
   type NbtCompound,
   type NbtList,
-} from "./nbt";
-import { extractWorldZip } from "./zip";
+} from "./nbt.js";
+import { extractWorldZip } from "./zip.js";
 
 describe("Phase 6 Single-Player World Import Wizard & Live Whitelist", () => {
   const driveFiles = new Map<string, { data: Buffer; sha256: string }>();

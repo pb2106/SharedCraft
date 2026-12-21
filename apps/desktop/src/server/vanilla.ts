@@ -4,7 +4,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import type { PrepareServerOptions, PreparedServer, ServerDownloadInfo, ServerTypeAdapter } from "./types";
+import type { PrepareServerOptions, PreparedServer, ServerDownloadInfo, ServerTypeAdapter } from "./types.js";
 
 export const MOJANG_VERSION_MANIFEST_V2_URL =
   "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";

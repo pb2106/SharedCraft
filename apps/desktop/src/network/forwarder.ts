@@ -4,8 +4,8 @@ import {
   DEFAULT_GATE_PORT,
   type IssueTicketResponse,
 } from "@sharedcraft/shared";
-import { encodeTicketPreamble } from "./mc-protocol";
-import { parseHostPort } from "./playit";
+import { encodeTicketPreamble } from "./mc-protocol.js";
+import { parseHostPort } from "./playit.js";
 
 export interface ForwarderOptions {
   listenPort?: number;

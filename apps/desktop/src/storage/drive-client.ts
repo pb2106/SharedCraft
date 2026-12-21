@@ -2,7 +2,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { computeFileSha256 } from "./zip";
+import { computeFileSha256 } from "./zip.js";
 
 export const DEFAULT_UPLOAD_CHUNK_SIZE = 4 * 1024 * 1024; // 4 MiB (multiple of 256 KiB per Drive API)
 const GOOGLE_DRIVE_UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3/files";

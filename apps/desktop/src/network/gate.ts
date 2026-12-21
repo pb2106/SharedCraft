@@ -7,7 +7,7 @@ import {
   parseMinecraftLoginStart,
   tryDecodeTicketPreamble,
   tryReadPacketFrame,
-} from "./mc-protocol";
+} from "./mc-protocol.js";
 
 export interface GateOptions {
   listenHost?: string;

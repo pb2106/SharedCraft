@@ -2,10 +2,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { resumableUpload, type TransferProgress } from "../storage/drive-client";
-import { discoverWorldFolders, zipWorldBundle } from "../storage/world-bundle";
-import type { LocalStateStore } from "./local-state";
-import type { CoordinatorClient } from "./session";
+import { resumableUpload, type TransferProgress } from "../storage/drive-client.js";
+import { discoverWorldFolders, zipWorldBundle } from "../storage/world-bundle.js";
+import type { LocalStateStore } from "./local-state.js";
+import type { CoordinatorClient } from "./session.js";
 
 export type RecoveryOutcome =
   | { action: "none" }

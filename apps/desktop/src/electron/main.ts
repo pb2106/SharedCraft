@@ -8,14 +8,14 @@ import {
   DEFAULT_GATE_PORT,
   type ReleaseReason,
 } from "@sharedcraft/shared";
-import { LocalForwarderServer } from "../network/forwarder";
-import { HostGateServer } from "../network/gate";
-import { getPlayitSetupGuide } from "../network/playit";
-import { TakeoverWatcher } from "../network/takeover";
-import { LocalStateStore, reapOrphanedServer } from "../server/local-state";
-import { createHttpCoordinatorClient, HostSessionManager } from "../server/session";
-import { redactSecrets, SessionLogger } from "../server/session-logger";
-import { importSinglePlayerWorld } from "../storage/import-world";
+import { LocalForwarderServer } from "../network/forwarder.js";
+import { HostGateServer } from "../network/gate.js";
+import { getPlayitSetupGuide } from "../network/playit.js";
+import { TakeoverWatcher } from "../network/takeover.js";
+import { LocalStateStore, reapOrphanedServer } from "../server/local-state.js";
+import { createHttpCoordinatorClient, HostSessionManager } from "../server/session.js";
+import { redactSecrets, SessionLogger } from "../server/session-logger.js";
+import { importSinglePlayerWorld } from "../storage/import-world.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 

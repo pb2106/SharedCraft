@@ -3,8 +3,8 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { extractWorldZip } from "../storage/zip";
-import { downloadAndVerifyFile } from "./vanilla";
+import { extractWorldZip } from "../storage/zip.js";
+import { downloadAndVerifyFile } from "./vanilla.js";
 
 const execFileAsync = promisify(execFile);
 

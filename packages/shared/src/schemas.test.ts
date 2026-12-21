@@ -8,7 +8,7 @@ import {
   compareSemver,
   isAppVersionSupported,
   parseSemver,
-} from "./index";
+} from "./index.js";
 
 describe("semver utilities", () => {
   it("parses valid semver strings", () => {
@@ -100,7 +100,7 @@ describe("API request schemas", () => {
   });
 });
 
-import { offlinePlayerUuid } from "./index";
+import { offlinePlayerUuid } from "./index.js";
 
 describe("offlinePlayerUuid", () => {
   it("matches Minecraft Java Edition UUID v3 of OfflinePlayer:<name> and is case-sensitive", () => {

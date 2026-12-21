@@ -14,13 +14,13 @@ import type {
   ReleaseReason,
   SessionState,
 } from "@sharedcraft/shared";
-import { TakeoverWatcher } from "../network/takeover";
-import { runLiveCheckpoint } from "./checkpoint";
-import { HeartbeatMonitor } from "./heartbeat";
-import { isProcessAlive, LocalStateStore, reapOrphanedServer } from "./local-state";
-import { recoverUnsyncedChanges } from "./recovery";
-import { MinecraftServerRunner } from "./runner";
-import { HostSessionManager, type CoordinatorClient } from "./session";
+import { TakeoverWatcher } from "../network/takeover.js";
+import { runLiveCheckpoint } from "./checkpoint.js";
+import { HeartbeatMonitor } from "./heartbeat.js";
+import { isProcessAlive, LocalStateStore, reapOrphanedServer } from "./local-state.js";
+import { recoverUnsyncedChanges } from "./recovery.js";
+import { MinecraftServerRunner } from "./runner.js";
+import { HostSessionManager, type CoordinatorClient } from "./session.js";
 
 function createPhase5Infra() {
   const driveFiles = new Map<string, { data: Buffer; sha256: string }>();

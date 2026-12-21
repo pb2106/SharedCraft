@@ -2,8 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { parseNbtBuffer, TAG_COMPOUND, TAG_STRING, type NbtCompound } from "../storage/nbt";
-import { discoverWorldFolders } from "../storage/world-bundle";
+import { parseNbtBuffer, TAG_COMPOUND, TAG_STRING, type NbtCompound } from "../storage/nbt.js";
+import { discoverWorldFolders } from "../storage/world-bundle.js";
 
 export function parseMcVersionParts(version: string): number[] | null {
   const cleaned = version.trim().replace(/^v/i, "");

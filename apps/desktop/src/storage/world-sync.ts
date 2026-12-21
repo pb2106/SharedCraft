@@ -6,8 +6,8 @@ import {
   resumableDownload,
   resumableUpload,
   type TransferProgress,
-} from "./drive-client";
-import { computeFileSha256, extractWorldZip, zipWorldDirectory } from "./zip";
+} from "./drive-client.js";
+import { computeFileSha256, extractWorldZip, zipWorldDirectory } from "./zip.js";
 
 export interface SafeInstallOptions {
   zipPath: string;

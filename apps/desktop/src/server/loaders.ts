@@ -4,9 +4,9 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { ServerType } from "@sharedcraft/shared";
-import { ensureJavaRuntime } from "./java";
-import type { PrepareServerOptions, PreparedServer, ServerDownloadInfo, ServerTypeAdapter } from "./types";
-import { downloadAndVerifyFile, VanillaServerAdapter } from "./vanilla";
+import { ensureJavaRuntime } from "./java.js";
+import type { PrepareServerOptions, PreparedServer, ServerDownloadInfo, ServerTypeAdapter } from "./types.js";
+import { downloadAndVerifyFile, VanillaServerAdapter } from "./vanilla.js";
 
 const execFileAsync = promisify(execFile);
 
