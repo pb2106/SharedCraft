@@ -107,3 +107,50 @@ end
 return {1, rawTicket}
 `;
 
+/**
+ * Atomically restores an old version as a brand-new version (latest + 1),
+ * ONLY when no host holds the lock.
+ *
+ * KEYS[1] = lockKey, KEYS[2] = historyKey
+ * ARGV[1] = targetVersion, ARGV[2] = adminId, ARGV[3] = adminName, ARGV[4] = nowIso
+ * Returns:
+ *   {1, newEntryJson} on success
+ *   {0, 'WORLD_LOCKED'} if a host currently holds the lock
+ *   {0, 'VERSION_NOT_FOUND'} if targetVersion is not in history
+ */
+export const LUA_RESTORE_VERSION = `
+if redis.call('GET', KEYS[1]) then
+  return {0, 'WORLD_LOCKED'}
+end
+local entries = redis.call('LRANGE', KEYS[2], 0, -1)
+if #entries == 0 then
+  return {0, 'VERSION_NOT_FOUND'}
+end
+local latest = cjson.decode(entries[1])
+local target = nil
+local targetVer = tonumber(ARGV[1])
+for i = 1, #entries do
+  local e = cjson.decode(entries[i])
+  if tonumber(e.version) == targetVer then
+    target = e
+    break
+  end
+end
+if not target then
+  return {0, 'VERSION_NOT_FOUND'}
+end
+local restored = {
+  version = tonumber(latest.version) + 1,
+  fileId = target.fileId,
+  sha256 = target.sha256,
+  size = target.size,
+  host = ARGV[2],
+  hostName = ARGV[3],
+  time = ARGV[4]
+}
+local encoded = cjson.encode(restored)
+redis.call('LPUSH', KEYS[2], encoded)
+return {1, encoded}
+`;
+
+

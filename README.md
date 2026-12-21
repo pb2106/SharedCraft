@@ -2,7 +2,7 @@
 
 SharedCraft lets a small friend group share a single **Minecraft Java** world where **any permitted member can host** from their own PC—no paid 24/7 server required.
 
-> **Current Status:** **Phase 1 (Coordinator API)**, **Phase 2 (Google Drive Storage)**, **Phase 3 (Vanilla Server Runner & Electron UI)**, **Phase 4 (Gate, Forwarder & playit.gg)**, and **Phase 5 (Heartbeat, Anti-Crash & Takeover)** are complete. Phases 6–7 (web dashboard/import/rollback and modded loaders/CI release) will be added phase by phase.
+> **Current Status:** **Phases 1–6** are complete (Coordinator API, Google Drive Storage, Vanilla Server Runner, Gate/Forwarder/playit, Heartbeat/Anti-Crash/Takeover, and Web Dashboard/Import/Rollback). **Phase 7** (Fabric, Paper, Forge, mod sync, CI installers, and log redaction/export) is next.
 
 ---
 
@@ -372,6 +372,37 @@ Point your playit.gg Minecraft Java TCP tunnel to **local port `25565`** (Shared
 
 ---
 
+### Phase 6: Web Dashboard, Live Whitelist, Rollback & Import Wizard
+
+#### Using the Web Dashboard (`/`)
+1. Open your Coordinator URL (`http://localhost:3000` locally or `https://your-project.vercel.app` on Vercel).
+2. Sign in with your **Admin** or **Member** token (`sc_...`). The server issues an `HttpOnly; SameSite=Lax` session cookie (`Secure` in production) stored by hash in Redis.
+3. **Members (`role: "member"`)** see a **read-only** live view: active host, playit address, epoch, last heartbeat, latest checkpoint/version, host progress, and version history. All mutation endpoints return `403 Forbidden`.
+4. **Admins (`role: "admin"`)** can additionally:
+   - **Connect Google Drive** in one click from the status card.
+   - **Manage Members & Tokens**: add members, copy one-time tokens, **Rotate Token** (immediately invalidates old token), or **Revoke**.
+   - **Edit Settings & Live Whitelist**: update MC version, server type, checkpoint interval, and whitelist usernames. Running hosts write `whitelist.json` with offline UUIDs and send `whitelist reload` live via stdin.
+   - **Restore an Old Version**: when no host holds the lock (unlocked), click **Restore as new** on any previous version. Atomically publishes it as `latest + 1` so every PC pulls the restored world automatically on next start.
+
+#### Importing an Existing Single-Player World (Desktop App)
+1. In the SharedCraft Desktop app, enter the **world owner's exact Minecraft username** (case-sensitive) in the **Import Single-Player World** card.
+2. Click **Select World Folder & Import as v1** and choose your single-player save folder (the directory containing `level.dat` and `region/`).
+3. SharedCraft automatically:
+   - Validates `level.dat` (GZIP NBT) and `region/` and checks the world's MC version & dimensions.
+   - Backs up your original single-player folder into `backups/` (never mutating your original save).
+   - Extracts `Data.Player` from `level.dat` and writes it losslessly to `playerdata/<offlinePlayerUuid(ownerName)>.dat` (preserving inventory, ender chest, position, dimension, XP, and attributes), plus copies single-player `advancements/` and `stats/`.
+   - Uploads and commits the world to Google Drive as **version 1** (only allowed when no versions exist yet).
+
+#### New API Endpoints (Phase 6)
+- `POST /api/dashboard/login` & `POST /api/dashboard/logout` — Secure HttpOnly cookie session login/logout.
+- `GET /api/dashboard/overview` — Live status, history, settings, progress, Drive state.
+- `GET /api/settings` & `PUT /api/settings` — Read settings (all) / update settings & whitelist (admin only).
+- `POST /api/progress` — Active host reports live stage & percentage.
+- `POST /api/members/[id]/rotate` — Admin rotates a member's token immediately.
+- `POST /api/versions/restore` — Admin atomically restores an old version as `latest + 1` (only when unlocked; returns `409 WORLD_LOCKED` if locked).
+
+---
+
 ## 6. Roadmap
 
 - [x] **Phase 1**: Monorepo layout & atomic coordinator API
@@ -379,5 +410,5 @@ Point your playit.gg Minecraft Java TCP tunnel to **local port `25565`** (Shared
 - [x] **Phase 3**: Vanilla Minecraft server runner, Java auto-detection/download, EULA UI, start/stop sync lifecycle
 - [x] **Phase 4**: Single-use join tickets, local forwarder (`127.0.0.1:25570`), host gate (`:25565`), offline UUID whitelist, playit.gg setup
 - [x] **Phase 5**: Heartbeat fail-stop (`90s`), live checkpoints (`save-off`/`save-all flush`/`save-on`), crash recovery, host handover & takeover
-- [ ] **Phase 6**: Admin dashboard, live whitelist & settings, version restore, single-player world import wizard
+- [x] **Phase 6**: Admin dashboard, live whitelist & settings, version restore, single-player world import wizard
 - [ ] **Phase 7**: Fabric, Paper & Forge support, mod/plugin sync, cross-OS CI installers (Windows, Linux, macOS Intel & Apple Silicon), log redaction & export

@@ -111,7 +111,7 @@ async function guardRequest(
   req: Request,
   bucket: RateLimitBucket,
   deps: CoordinatorDeps,
-  options?: { requireAdmin?: boolean }
+  options?: { requireAdmin?: boolean; allowWebSession?: boolean }
 ): Promise<GuardSuccess | GuardFailure> {
   // 1. Pre-auth IP rate limit
   const ip = extractClientIp(req);
@@ -128,21 +128,31 @@ async function guardRequest(
     };
   }
 
-  // 2. Enforce minimum app version with HTTP 426 Upgrade Required
-  const clientVersion = req.headers.get(APP_VERSION_HEADER);
-  if (!isAppVersionSupported(clientVersion, deps.minAppVersion)) {
-    return {
-      ok: false,
-      response: errorResponse(
-        426,
-        `Your SharedCraft app version (${clientVersion ?? "missing"}) is outdated. Please update to version ${deps.minAppVersion} or newer.`,
-        { code: "APP_VERSION_OUTDATED", minVersion: deps.minAppVersion }
-      ),
-    };
+  // 2. Check optional web dashboard session cookie (does not require desktop x-app-version header)
+  let member: MemberRecord | null = null;
+  if (options?.allowWebSession) {
+    const { authenticateWebSession } = await import("./session-auth");
+    member = await authenticateWebSession(req, deps.redis);
   }
 
-  // 3. Authenticate Bearer token against hashed member store
-  const member = await authenticateRequest(req, deps.redis);
+  if (!member) {
+    // Enforce minimum app version with HTTP 426 Upgrade Required for desktop/API clients
+    const clientVersion = req.headers.get(APP_VERSION_HEADER);
+    if (!isAppVersionSupported(clientVersion, deps.minAppVersion)) {
+      return {
+        ok: false,
+        response: errorResponse(
+          426,
+          `Your SharedCraft app version (${clientVersion ?? "missing"}) is outdated. Please update to version ${deps.minAppVersion} or newer.`,
+          { code: "APP_VERSION_OUTDATED", minVersion: deps.minAppVersion }
+        ),
+      };
+    }
+
+    // Authenticate Bearer token against hashed member store
+    member = await authenticateRequest(req, deps.redis);
+  }
+
   if (!member) {
     return {
       ok: false,
@@ -455,7 +465,7 @@ export async function handleCommit(req: Request, deps: CoordinatorDeps = getDefa
 }
 
 export async function handleListMembers(req: Request, deps: CoordinatorDeps = getDefaultDeps()): Promise<Response> {
-  const guard = await guardRequest(req, "members", deps, { requireAdmin: true });
+  const guard = await guardRequest(req, "members", deps, { requireAdmin: true, allowWebSession: true });
   if (!guard.ok) return guard.response;
 
   const members = await listMembers(deps.redis);
@@ -463,7 +473,7 @@ export async function handleListMembers(req: Request, deps: CoordinatorDeps = ge
 }
 
 export async function handleCreateMember(req: Request, deps: CoordinatorDeps = getDefaultDeps()): Promise<Response> {
-  const guard = await guardRequest(req, "members", deps, { requireAdmin: true });
+  const guard = await guardRequest(req, "members", deps, { requireAdmin: true, allowWebSession: true });
   if (!guard.ok) return guard.response;
 
   const parsedBody = await parseJsonBody(req);
@@ -490,7 +500,7 @@ export async function handleRevokeMember(
   memberId: string,
   deps: CoordinatorDeps = getDefaultDeps()
 ): Promise<Response> {
-  const guard = await guardRequest(req, "members", deps, { requireAdmin: true });
+  const guard = await guardRequest(req, "members", deps, { requireAdmin: true, allowWebSession: true });
   if (!guard.ok) return guard.response;
 
   if (!memberId || memberId.trim().length === 0) {
@@ -508,7 +518,7 @@ export async function handleRevokeMember(
 // --- Phase 2: Google Drive Storage Handlers ---
 
 export async function handleDriveStatus(req: Request, deps: CoordinatorDeps = getDefaultDeps()): Promise<Response> {
-  const guard = await guardRequest(req, "drive", deps);
+  const guard = await guardRequest(req, "drive", deps, { allowWebSession: true });
   if (!guard.ok) return guard.response;
 
   const status = await getDriveStatus(deps.redis);
@@ -519,7 +529,7 @@ export async function handleDriveOAuthStart(
   req: Request,
   deps: CoordinatorDeps = getDefaultDeps()
 ): Promise<Response> {
-  const guard = await guardRequest(req, "drive", deps, { requireAdmin: true });
+  const guard = await guardRequest(req, "drive", deps, { requireAdmin: true, allowWebSession: true });
   if (!guard.ok) return guard.response;
 
   if (!deps.driveProvider) {

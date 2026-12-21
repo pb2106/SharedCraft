@@ -71,3 +71,32 @@ export async function revokeMember(
 
   return toPublicMember(updated);
 }
+
+export async function rotateMemberToken(
+  redis: RedisAdapter,
+  memberId: string
+): Promise<{ member: PublicMember; token: string } | null> {
+  const raw = await redis.hget(REDIS_KEYS.MEMBERS, memberId);
+  if (!raw) return null;
+
+  const parsed = MemberRecordSchema.safeParse(JSON.parse(raw));
+  if (!parsed.success) return null;
+
+  const member = parsed.data;
+  const newToken = generateMemberToken();
+  const newHash = hashToken(newToken);
+
+  const updated: MemberRecord = {
+    ...member,
+    tokenHash: newHash,
+    revoked: false,
+    revokedAt: undefined,
+  };
+
+  await redis.hdel(REDIS_KEYS.TOKEN_INDEX, member.tokenHash);
+  await redis.hset(REDIS_KEYS.MEMBERS, memberId, JSON.stringify(updated));
+  await redis.hset(REDIS_KEYS.TOKEN_INDEX, newHash, memberId);
+
+  return { member: toPublicMember(updated), token: newToken };
+}
+

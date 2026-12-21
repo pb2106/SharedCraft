@@ -38,3 +38,22 @@ export async function writeWhitelistFile(
   await fsp.writeFile(filePath, JSON.stringify(entries, null, 2) + "\n", "utf8");
   return { filePath, entries };
 }
+
+/**
+ * Updates `whitelist.json` with offline-mode UUIDs and, if the server is running,
+ * sends `whitelist reload` via stdin so changes take effect live without a restart.
+ */
+export async function syncWhitelistLive(
+  serverDir: string,
+  minecraftNames: string[],
+  runner?: { getState(): string; sendCommand(cmd: string): void }
+): Promise<{ filePath: string; entries: WhitelistEntry[]; reloadedLive: boolean }> {
+  const result = await writeWhitelistFile(serverDir, minecraftNames);
+  let reloadedLive = false;
+  if (runner && runner.getState() === "running") {
+    runner.sendCommand("whitelist reload");
+    reloadedLive = true;
+  }
+  return { ...result, reloadedLive };
+}
+

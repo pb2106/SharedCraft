@@ -237,4 +237,48 @@ export interface RedeemTicketResponse {
   epoch: number;
 }
 
+// --- Phase 6: Dashboard, Settings, Progress & Restore ---
+
+export const DashboardLoginRequestSchema = z.object({
+  token: z.string().min(10).max(256),
+});
+export type DashboardLoginRequest = z.infer<typeof DashboardLoginRequestSchema>;
+
+export const RestoreVersionRequestSchema = z.object({
+  targetVersion: z.number().int().positive(),
+});
+export type RestoreVersionRequest = z.infer<typeof RestoreVersionRequestSchema>;
+
+export const HostProgressStageSchema = z.enum([
+  "idle",
+  "pulling",
+  "starting",
+  "running",
+  "checkpointing",
+  "uploading",
+  "stopping",
+]);
+export type HostProgressStage = z.infer<typeof HostProgressStageSchema>;
+
+export const HostProgressSchema = z.object({
+  stage: HostProgressStageSchema,
+  percent: z.number().min(0).max(100).optional(),
+  message: z.string().max(256).optional(),
+  updatedAt: z.string().datetime().optional(),
+});
+export type HostProgress = z.infer<typeof HostProgressSchema>;
+
+export interface DashboardOverviewResponse {
+  me: PublicMember;
+  lock: Lock | null;
+  latest: HistoryEntry | null;
+  history: HistoryEntry[];
+  sessionState: SessionState | null;
+  settings: Settings;
+  progress: HostProgress | null;
+  driveConnected: boolean;
+  serverTime: string;
+}
+
+
 

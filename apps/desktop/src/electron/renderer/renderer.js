@@ -158,6 +158,27 @@ async function handleStop(reason) {
 handoverBtn.addEventListener("click", () => void handleStop("handover"));
 endBtn.addEventListener("click", () => void handleStop("end_session"));
 
+const importOwnerEl = document.getElementById("importOwnerName");
+const importBtn = document.getElementById("importBtn");
+importBtn.addEventListener("click", async () => {
+  try {
+    importBtn.disabled = true;
+    statusText.textContent = "Validating, backing up & importing world as v1...";
+    const res = await api.importWorld(importOwnerEl.value);
+    if (res && !res.canceled) {
+      statusText.textContent = `Imported as v${res.committedVersion} (MC ${res.mcVersion || "unknown"})`;
+      appendLog(`[Import] Success! Uploaded v${res.committedVersion}. Backup saved at ${res.backupPath}`);
+    } else {
+      statusText.textContent = "Import canceled";
+    }
+  } catch (err) {
+    statusText.textContent = `Import error: ${err.message}`;
+    appendLog(`[Import Error] ${err.message}`);
+  } finally {
+    importBtn.disabled = false;
+  }
+});
+
 api.onLog((ev) => appendLog(`[${ev.stream}] ${ev.line}`));
 api.onProgress(({ stage, progress }) => {
   statusText.textContent = `${stage}: ${progress.percent}%`;

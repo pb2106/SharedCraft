@@ -6,6 +6,8 @@ export * from "./storage/zip";
 export * from "./storage/drive-client";
 export * from "./storage/world-sync";
 export * from "./storage/world-bundle";
+export * from "./storage/nbt";
+export * from "./storage/import-world";
 export * from "./server/types";
 export * from "./server/vanilla";
 export * from "./server/java";

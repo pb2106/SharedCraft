@@ -1,5 +1,12 @@
 import type Redis from "ioredis";
-import { LUA_COMMIT, LUA_HEARTBEAT, LUA_JOIN, LUA_REDEEM_TICKET, LUA_RELEASE } from "./lua";
+import {
+  LUA_COMMIT,
+  LUA_HEARTBEAT,
+  LUA_JOIN,
+  LUA_REDEEM_TICKET,
+  LUA_RELEASE,
+  LUA_RESTORE_VERSION,
+} from "./lua";
 import type { RedisAdapter } from "./redis";
 
 /**
@@ -237,6 +244,38 @@ export function createMemoryRedisAdapter(nowMs: () => number = () => Date.now())
           return [0, "INVALID_TICKET"] as T;
         }
         return [1, rawTicket] as T;
+      }
+
+      if (script === LUA_RESTORE_VERSION) {
+        const [lockKey, historyKey] = keys;
+        const [targetVersion, adminId, adminName, nowIso] = args;
+        if (getStringSync(lockKey!)) {
+          return [0, "WORLD_LOCKED"] as T;
+        }
+        const list = lists.get(historyKey!) ?? [];
+        if (list.length === 0) {
+          return [0, "VERSION_NOT_FOUND"] as T;
+        }
+        const latest = JSON.parse(list[0]!) as { version: number };
+        const targetRaw = list.find(
+          (r) => Number((JSON.parse(r) as { version: number }).version) === Number(targetVersion)
+        );
+        if (!targetRaw) {
+          return [0, "VERSION_NOT_FOUND"] as T;
+        }
+        const target = JSON.parse(targetRaw) as { fileId: string; sha256: string; size: number };
+        const restored = JSON.stringify({
+          version: Number(latest.version) + 1,
+          fileId: target.fileId,
+          sha256: target.sha256,
+          size: target.size,
+          host: String(adminId),
+          hostName: String(adminName),
+          time: String(nowIso),
+        });
+        list.unshift(restored);
+        lists.set(historyKey!, list);
+        return [1, restored] as T;
       }
 
       throw new Error("Unsupported Lua script in memory test adapter");

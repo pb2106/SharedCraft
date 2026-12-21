@@ -2,7 +2,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, ipcMain, powerSaveBlocker, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from "electron";
 import {
   DEFAULT_FORWARDER_PORT,
   DEFAULT_GATE_PORT,
@@ -14,6 +14,7 @@ import { getPlayitSetupGuide } from "../network/playit";
 import { TakeoverWatcher } from "../network/takeover";
 import { LocalStateStore, reapOrphanedServer } from "../server/local-state";
 import { createHttpCoordinatorClient, HostSessionManager } from "../server/session";
+import { importSinglePlayerWorld } from "../storage/import-world";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -336,6 +337,40 @@ function registerIpcHandlers(): void {
   ipcMain.handle("sharedcraft:stop-session", (_event, reason: ReleaseReason = "end_session") =>
     stopSessionFlow(reason)
   );
+  ipcMain.handle("sharedcraft:import-world", async (_event, ownerMinecraftName: string) => {
+    const cfg = await loadConfig();
+    if (!cfg.coordinatorUrl || !cfg.memberToken) {
+      throw new Error("Configure Coordinator URL and Member Token first.");
+    }
+    const trimmedOwner = String(ownerMinecraftName || "").trim();
+    if (!trimmedOwner) {
+      throw new Error("Enter the world owner's Minecraft username (case-sensitive) to map their inventory.");
+    }
+    const picked = await dialog.showOpenDialog({
+      title: "Select Single-Player Minecraft World Folder (contains level.dat)",
+      properties: ["openDirectory"],
+    });
+    if (picked.canceled || !picked.filePaths[0]) {
+      return { canceled: true };
+    }
+    const dataRoot = getDataRoot();
+    const coordinator = createHttpCoordinatorClient({
+      baseUrl: cfg.coordinatorUrl,
+      token: cfg.memberToken,
+    });
+    const res = await importSinglePlayerWorld({
+      sourceWorldDir: picked.filePaths[0],
+      ownerMinecraftName: trimmedOwner,
+      coordinator,
+      hostAddress: cfg.hostAddress || `127.0.0.1:${DEFAULT_GATE_PORT}`,
+      backupsDir: path.join(dataRoot, "backups"),
+      tempDir: path.join(dataRoot, "tmp"),
+      onProgress: (progress) =>
+        mainWindow?.webContents.send("sharedcraft:progress", { stage: "upload", progress }),
+    });
+    sendLog(`[Import] Imported single-player world as v${res.committedVersion} (offline UUID ${res.offlineUuid}).`);
+    return { canceled: false, ...res };
+  });
 }
 
 app.whenReady().then(async () => {

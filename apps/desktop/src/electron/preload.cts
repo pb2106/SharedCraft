@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld("sharedcraft", {
   startSession: () => ipcRenderer.invoke("sharedcraft:start-session"),
   stopSession: (reason: "handover" | "end_session" = "end_session") =>
     ipcRenderer.invoke("sharedcraft:stop-session", reason),
+  importWorld: (ownerMinecraftName: string) =>
+    ipcRenderer.invoke("sharedcraft:import-world", ownerMinecraftName),
   onLog: (callback: (event: unknown) => void) => {
     ipcRenderer.on("sharedcraft:log", (_ev, data) => callback(data));
   },
