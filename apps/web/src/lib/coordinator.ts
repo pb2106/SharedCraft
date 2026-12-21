@@ -2,6 +2,7 @@ import {
   APP_VERSION_HEADER,
   CommitRequestSchema,
   CreateMemberRequestSchema,
+  DriveTokenRequestSchema,
   HeartbeatRequestSchema,
   JoinRequestSchema,
   LOCK_TTL_MS,
@@ -20,6 +21,17 @@ import {
   type StatusResponse,
 } from "@sharedcraft/shared";
 import { authenticateRequest } from "./auth";
+import {
+  completeAdminDriveOAuth,
+  createGoogleDriveProvider,
+  getDriveStatus,
+  getStoredDriveConfig,
+  issueMemberDriveToken,
+  mintServerDriveAccessToken,
+  pruneOldDriveVersions,
+  startAdminDriveOAuth,
+  type DriveProvider,
+} from "./drive";
 import { LUA_COMMIT, LUA_HEARTBEAT, LUA_JOIN, LUA_RELEASE } from "./lua";
 import { createMember, listMembers, revokeMember } from "./members";
 import {
@@ -37,6 +49,8 @@ export interface CoordinatorDeps {
   minAppVersion: string;
   lockTtlMs: number;
   now: () => Date;
+  driveProvider?: DriveProvider;
+  requireDriveVerification?: boolean;
 }
 
 export function getDefaultDeps(): CoordinatorDeps {
@@ -46,6 +60,8 @@ export function getDefaultDeps(): CoordinatorDeps {
     minAppVersion: process.env.MIN_APP_VERSION?.trim() || MIN_APP_VERSION,
     lockTtlMs: LOCK_TTL_MS,
     now: () => new Date(),
+    driveProvider: createGoogleDriveProvider(),
+    requireDriveVerification: true,
   };
 }
 
@@ -329,6 +345,35 @@ export async function handleCommit(req: Request, deps: CoordinatorDeps = getDefa
   }
 
   const { epoch, parent, fileId, sha256, size } = validated.data;
+
+  // Invariant: A version is published only after its upload is verified on Google Drive.
+  const shouldVerifyDrive = Boolean(deps.driveProvider) && (deps.requireDriveVerification ?? false);
+  if (shouldVerifyDrive && deps.driveProvider) {
+    const driveCfg = await getStoredDriveConfig(deps.redis);
+    if (!driveCfg) {
+      return errorResponse(
+        503,
+        "Google Drive is not connected; cannot verify uploaded world.",
+        { code: "DRIVE_NOT_CONNECTED" },
+        guard.headers
+      );
+    }
+    const { accessToken } = await mintServerDriveAccessToken(deps.redis, deps.driveProvider, deps.now);
+    const verification = await deps.driveProvider.verifyUploadedFile(accessToken, {
+      fileId,
+      expectedSha256: sha256,
+      expectedSize: size,
+    });
+    if (!verification.ok) {
+      return errorResponse(
+        422,
+        `Upload verification failed: ${verification.reason ?? "file size or SHA-256 mismatch"}`,
+        { code: "UPLOAD_VERIFICATION_FAILED" },
+        guard.headers
+      );
+    }
+  }
+
   const time = deps.now().toISOString();
   const entryPayload = {
     fileId,
@@ -361,6 +406,16 @@ export async function handleCommit(req: Request, deps: CoordinatorDeps = getDefa
       { code: "PARENT_MISMATCH" },
       guard.headers
     );
+  }
+
+  // Keep the last 5 versions; delete older Drive files permanently ONLY AFTER the new commit succeeds.
+  if (deps.driveProvider) {
+    const driveCfg = await getStoredDriveConfig(deps.redis);
+    if (driveCfg) {
+      await pruneOldDriveVersions(deps.redis, deps.driveProvider).catch(() => {
+        // Pruning failure must never invalidate an already-committed version.
+      });
+    }
   }
 
   const entry: HistoryEntry = {
@@ -425,3 +480,124 @@ export async function handleRevokeMember(
 
   return jsonResponse({ member: revoked }, 200, guard.headers);
 }
+
+// --- Phase 2: Google Drive Storage Handlers ---
+
+export async function handleDriveStatus(req: Request, deps: CoordinatorDeps = getDefaultDeps()): Promise<Response> {
+  const guard = await guardRequest(req, "drive", deps);
+  if (!guard.ok) return guard.response;
+
+  const status = await getDriveStatus(deps.redis);
+  return jsonResponse(status, 200, guard.headers);
+}
+
+export async function handleDriveOAuthStart(
+  req: Request,
+  deps: CoordinatorDeps = getDefaultDeps()
+): Promise<Response> {
+  const guard = await guardRequest(req, "drive", deps, { requireAdmin: true });
+  if (!guard.ok) return guard.response;
+
+  if (!deps.driveProvider) {
+    return errorResponse(503, "Google Drive provider is not configured", { code: "DRIVE_UNAVAILABLE" });
+  }
+
+  try {
+    const started = await startAdminDriveOAuth(deps.redis, guard.member, deps.driveProvider);
+    return jsonResponse(started, 200, guard.headers);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Failed to initialize Google OAuth";
+    return errorResponse(503, message, { code: "DRIVE_CONFIG_ERROR" }, guard.headers);
+  }
+}
+
+export async function handleDriveOAuthCallback(
+  req: Request,
+  deps: CoordinatorDeps = getDefaultDeps()
+): Promise<Response> {
+  const ip = extractClientIp(req);
+  const ipLimit = await deps.rateLimiter.limit("unauth", ip);
+  if (!ipLimit.success) {
+    return errorResponse(
+      429,
+      "Too many requests. Please retry shortly.",
+      { code: "RATE_LIMITED" },
+      rateLimitHeaders(ipLimit)
+    );
+  }
+
+  if (!deps.driveProvider) {
+    return errorResponse(503, "Google Drive provider is not configured", { code: "DRIVE_UNAVAILABLE" });
+  }
+
+  const url = new URL(req.url);
+  const oauthError = url.searchParams.get("error");
+  if (oauthError) {
+    return errorResponse(400, `Google OAuth denied: ${oauthError}`, { code: "OAUTH_DENIED" });
+  }
+
+  const code = url.searchParams.get("code")?.trim();
+  const state = url.searchParams.get("state")?.trim();
+  if (!code || !state) {
+    return errorResponse(400, "Missing code or state query parameters", { code: "VALIDATION_ERROR" });
+  }
+
+  try {
+    const status = await completeAdminDriveOAuth(deps.redis, { code, state }, deps.driveProvider, deps.now);
+    const wantsJson = req.headers.get("accept")?.includes("application/json");
+    if (wantsJson) {
+      return jsonResponse(status, 200);
+    }
+    return new Response(
+      `<!doctype html><html><body style="font-family:system-ui;background:#0b1116;color:#e6edf3;padding:2rem;">
+        <h1>SharedCraft Google Drive Connected</h1>
+        <p>World folder ID: <code>${status.folderId}</code></p>
+        <p>The refresh token is stored securely on the server only. You may close this window.</p>
+      </body></html>`,
+      { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "OAuth callback failed";
+    return errorResponse(400, message, { code: "OAUTH_CALLBACK_FAILED" });
+  }
+}
+
+export async function handleDriveToken(req: Request, deps: CoordinatorDeps = getDefaultDeps()): Promise<Response> {
+  const guard = await guardRequest(req, "drive", deps);
+  if (!guard.ok) return guard.response;
+
+  const parsedBody = await parseJsonBody(req);
+  if (!parsedBody.ok) return parsedBody.response;
+
+  const validated = DriveTokenRequestSchema.safeParse(parsedBody.data);
+  if (!validated.success) {
+    return errorResponse(
+      400,
+      "Invalid Drive token request body",
+      { code: "VALIDATION_ERROR", details: validated.error.flatten() },
+      guard.headers
+    );
+  }
+
+  if (!deps.driveProvider) {
+    return errorResponse(503, "Google Drive provider is not configured", { code: "DRIVE_UNAVAILABLE" });
+  }
+
+  try {
+    const issued = await issueMemberDriveToken(
+      deps.redis,
+      guard.member,
+      validated.data,
+      deps.driveProvider,
+      deps.now
+    );
+    if (!issued.ok) {
+      return errorResponse(issued.status, issued.error, { code: issued.code }, guard.headers);
+    }
+    return jsonResponse(issued.data, 200, guard.headers);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Failed to mint Google Drive token";
+    return errorResponse(502, message, { code: "DRIVE_TOKEN_ERROR" }, guard.headers);
+  }
+}
+

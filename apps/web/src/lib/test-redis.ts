@@ -22,6 +22,12 @@ export function createIoRedisAdapter(client: Redis): RedisAdapter {
     async lindex(key, index) {
       return await client.lindex(key, index);
     },
+    async lrange(key, start, stop) {
+      return await client.lrange(key, start, stop);
+    },
+    async ltrim(key, start, stop) {
+      return await client.ltrim(key, start, stop);
+    },
     async hget(key, field) {
       return await client.hget(key, field);
     },
@@ -92,6 +98,28 @@ export function createMemoryRedisAdapter(nowMs: () => number = () => Date.now())
       const list = lists.get(key);
       if (!list) return null;
       return list[index] ?? null;
+    },
+    async lrange(key, start, stop) {
+      const list = lists.get(key);
+      if (!list || list.length === 0) return [];
+      const len = list.length;
+      const s = start < 0 ? Math.max(0, len + start) : start;
+      const e = stop < 0 ? len + stop : Math.min(len - 1, stop);
+      if (s > e || s >= len) return [];
+      return list.slice(s, e + 1);
+    },
+    async ltrim(key, start, stop) {
+      const list = lists.get(key);
+      if (!list) return "OK";
+      const len = list.length;
+      const s = start < 0 ? Math.max(0, len + start) : start;
+      const e = stop < 0 ? len + stop : Math.min(len - 1, stop);
+      if (s > e || s >= len) {
+        lists.delete(key);
+      } else {
+        lists.set(key, list.slice(s, e + 1));
+      }
+      return "OK";
     },
     async hget(key, field) {
       return hashes.get(key)?.get(field) ?? null;

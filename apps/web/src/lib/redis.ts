@@ -7,6 +7,8 @@ export const REDIS_KEYS = {
   MEMBERS: "sharedcraft:members",
   TOKEN_INDEX: "sharedcraft:token_index",
   SETTINGS: "sharedcraft:settings",
+  DRIVE_CONFIG: "sharedcraft:drive:config",
+  DRIVE_OAUTH_STATE_PREFIX: "sharedcraft:drive:oauth_state:",
 } as const;
 
 export interface RedisAdapter {
@@ -14,6 +16,8 @@ export interface RedisAdapter {
   set(key: string, value: string, options?: { px?: number }): Promise<string | null>;
   del(key: string): Promise<number>;
   lindex(key: string, index: number): Promise<string | null>;
+  lrange(key: string, start: number, stop: number): Promise<string[]>;
+  ltrim(key: string, start: number, stop: number): Promise<string>;
   hget(key: string, field: string): Promise<string | null>;
   hset(key: string, field: string, value: string): Promise<number>;
   hdel(key: string, field: string): Promise<number>;
@@ -47,6 +51,13 @@ export function createUpstashAdapter(client: Redis): RedisAdapter {
     },
     async lindex(key, index) {
       return toStringOrNull(await client.lindex(key, index));
+    },
+    async lrange(key, start, stop) {
+      const items = await client.lrange<unknown>(key, start, stop);
+      return items.map((item) => toStringOrNull(item)).filter((v): v is string => v !== null);
+    },
+    async ltrim(key, start, stop) {
+      return String(await client.ltrim(key, start, stop));
     },
     async hget(key, field) {
       return toStringOrNull(await client.hget(key, field));

@@ -164,3 +164,39 @@ export interface ApiErrorResponse {
   minVersion?: string;
   details?: unknown;
 }
+
+// --- Phase 2: Drive Storage Schemas ---
+
+export const DriveTokenPurposeSchema = z.enum(["download", "upload"]);
+export type DriveTokenPurpose = z.infer<typeof DriveTokenPurposeSchema>;
+
+export const DriveTokenRequestSchema = z
+  .object({
+    purpose: DriveTokenPurposeSchema,
+    epoch: z.number().int().positive().optional(),
+  })
+  .refine((data) => data.purpose !== "upload" || data.epoch !== undefined, {
+    message: "epoch is required when requesting an upload token",
+    path: ["epoch"],
+  });
+export type DriveTokenRequest = z.infer<typeof DriveTokenRequestSchema>;
+
+export interface DriveTokenResponse {
+  accessToken: string;
+  expiresAt: string;
+  folderId: string;
+  purpose: DriveTokenPurpose;
+}
+
+export interface DriveOAuthStartResponse {
+  authUrl: string;
+  state: string;
+}
+
+export interface DriveStatusResponse {
+  connected: boolean;
+  folderId: string | null;
+  connectedAt: string | null;
+  connectedBy: string | null;
+}
+

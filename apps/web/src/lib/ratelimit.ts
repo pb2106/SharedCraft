@@ -8,6 +8,7 @@ export type RateLimitBucket =
   | "commit"
   | "release"
   | "members"
+  | "drive"
   | "unauth";
 
 export interface RateLimitResult {
@@ -28,6 +29,7 @@ const BUCKET_CONFIG: Record<RateLimitBucket, { max: number; windowMs: number; wi
   commit: { max: 20, windowMs: 60_000, windowStr: "60 s" },
   release: { max: 15, windowMs: 60_000, windowStr: "60 s" },
   members: { max: 30, windowMs: 60_000, windowStr: "60 s" },
+  drive: { max: 20, windowMs: 60_000, windowStr: "60 s" },
   unauth: { max: 60, windowMs: 60_000, windowStr: "60 s" },
 };
 

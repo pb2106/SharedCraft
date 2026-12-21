@@ -2,7 +2,7 @@
 
 SharedCraft lets a small friend group share a single **Minecraft Java** world where **any permitted member can host** from their own PC—no paid 24/7 server required.
 
-> **Current Status:** **Phase 1 (Coordinator API)** is complete. Phases 2–7 (Google Drive sync, Minecraft server runner, playit gate/forwarder, anti-crash/takeover, web dashboard, and modded loaders) will be added phase by phase and documented here as each lands.
+> **Current Status:** **Phase 1 (Coordinator API)** and **Phase 2 (Google Drive Storage)** are complete. Phases 3–7 (Minecraft server runner, playit gate/forwarder, anti-crash/takeover, web dashboard, and modded loaders) will be added phase by phase and documented here as each lands.
 
 ---
 
@@ -244,10 +244,61 @@ docker stop sc-redis
 
 ---
 
+### Phase 2: Google Drive Storage Endpoints
+
+#### 1. Admin: Start one-time Google Drive OAuth
+Returns an `authUrl` to open in your browser. The refresh token is stored **only on the server** (encrypted with AES-256-GCM when `DRIVE_TOKEN_ENCRYPTION_KEY` is set) and is never sent to desktop clients.
+```bash
+curl -s -X POST "$BASE_URL/api/drive/oauth/start" \
+  -H "Authorization: Bearer <ADMIN_TOKEN>" \
+  -H "x-app-version: 0.1.0"
+```
+Open the returned `authUrl` in your browser and approve `drive.file` access. Google redirects to `/api/drive/oauth/callback`, which validates the single-use `state`, saves the refresh token, and creates the `SharedCraft Worlds` folder in Drive.
+
+#### 2. Check Drive connection status
+```bash
+curl -s "$BASE_URL/api/drive/status" \
+  -H "Authorization: Bearer <MEMBER_TOKEN>" \
+  -H "x-app-version: 0.1.0"
+```
+
+#### 3. Request a short-lived Drive access token
+- `"purpose": "download"` — available to any authenticated member.
+- `"purpose": "upload"` — requires `"epoch"` and is granted **only** to the active host holding the lock.
+```bash
+# Download token (any member)
+curl -s -X POST "$BASE_URL/api/drive/token" \
+  -H "Authorization: Bearer <MEMBER_TOKEN>" \
+  -H "x-app-version: 0.1.0" \
+  -H "Content-Type: application/json" \
+  -d '{"purpose": "download"}'
+
+# Upload token (active host only)
+curl -s -X POST "$BASE_URL/api/drive/token" \
+  -H "Authorization: Bearer <HOST_TOKEN>" \
+  -H "x-app-version: 0.1.0" \
+  -H "Content-Type: application/json" \
+  -d '{"purpose": "upload", "epoch": 1}'
+```
+
+#### Google Cloud OAuth Setup (One-time, Admin)
+1. Go to [Google Cloud Console](https://console.cloud.google.com/) and create a project.
+2. Enable the **Google Drive API**.
+3. Configure the **OAuth consent screen**:
+   - Add scope `https://www.googleapis.com/auth/drive.file` only.
+   - Set **Publishing status** to **In production** (critical! Apps left in "Testing" expire refresh tokens after 7 days).
+4. Create an **OAuth 2.0 Client ID** (Application type: **Web application**).
+   - Add Authorized redirect URIs:
+     - `http://localhost:3000/api/drive/oauth/callback` (local dev)
+     - `https://your-project.vercel.app/api/drive/oauth/callback` (production)
+5. Add `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, and a 32-byte `DRIVE_TOKEN_ENCRYPTION_KEY` (generate via `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`) to `apps/web/.env.local` and Vercel env vars.
+
+---
+
 ## 6. Roadmap
 
 - [x] **Phase 1**: Monorepo layout & atomic coordinator API
-- [ ] **Phase 2**: Google Drive storage (admin OAuth, short-lived tokens, resumable streaming zip sync, SHA-256 verification, backups, 5-version retention)
+- [x] **Phase 2**: Google Drive storage (admin OAuth, short-lived tokens, resumable streaming zip sync, SHA-256 verification, backups, 5-version retention)
 - [ ] **Phase 3**: Vanilla Minecraft server runner, Java auto-detection/download, EULA UI, start/stop sync lifecycle
 - [ ] **Phase 4**: Single-use join tickets, local forwarder (`127.0.0.1:25570`), host gate (`:25565`), offline UUID whitelist, playit.gg setup
 - [ ] **Phase 5**: Heartbeat fail-stop (`90s`), live checkpoints (`save-off`/`save-all flush`/`save-on`), crash recovery, host handover & takeover
