@@ -1,8 +1,14 @@
-# SharedCraft
+<p align="center">
+  <img src="apps/web/public/icon.jpg" alt="SharedCraft Logo" width="160" style="border-radius: 50%;" />
+</p>
 
-SharedCraft lets a small friend group share a single **Minecraft Java** world where **any permitted member can host** from their own PC—no paid 24/7 server required.
+<h1 align="center">SharedCraft</h1>
 
-> **Current Status:** **All 7 phases are complete!** SharedCraft supports Vanilla, Fabric, Paper, and Forge worlds with atomic Redis locking, Google Drive streaming sync, playit.gg gated forwarding, 90s heartbeat fail-stop, live checkpoints, crash/takeover recovery, web admin dashboard, single-player import, and cross-OS Electron CI builds.
+<p align="center">
+  Share one <strong>Minecraft Java</strong> world with your friend group—any permitted member can host from their own PC, with zero paid 24/7 server required.
+</p>
+
+> **Status:** **All 7 phases complete & security-audited.** Supports Vanilla, Fabric, Paper, and Forge worlds with atomic Redis locking, Google Drive streaming sync, playit.gg gated forwarding, 90s heartbeat fail-stop, live checkpoints, crash/takeover recovery, web admin dashboard, single-player import, and cross-OS Electron CI builds.
 
 ---
 
@@ -10,14 +16,14 @@ SharedCraft lets a small friend group share a single **Minecraft Java** world wh
 
 | Component | Location | Stack | Responsibility |
 | --- | --- | --- | --- |
-| **Coordinator API & Dashboard** | [`apps/web`](apps/web) | Next.js 15 (App Router) + TypeScript on Vercel | Distributed host lock, version history, member auth/revocation, rate limiting, OAuth token broker (Phase 2), admin dashboard (Phase 6) |
-| **Desktop App** | [`apps/desktop`](apps/desktop) | Electron + TypeScript (Windows, Linux, macOS) | Runs the MC server, zips/syncs worlds directly with Google Drive, runs local forwarder & gate (Phases 2–5) |
-| **Shared Protocol & Schemas** | [`packages/shared`](packages/shared) | TypeScript + Zod | Shared types, request/response validation, semver check, protocol constants |
-| **State Store** | Upstash Redis | `@upstash/redis` + `@upstash/ratelimit` | Atomic Lua lock (`120s` TTL), monotonic epochs, version history, hashed member tokens, settings |
-| **World Storage** *(Phase 2)* | Google Drive (`drive.file` scope) | Direct resumable upload/download | World zip bytes travel directly between PCs and Drive—never through Vercel |
-| **Tunnel** *(Phase 4)* | playit.gg | One agent & tunnel per host | Exposes host gate (`:25565`) without port forwarding |
+| **Coordinator API & Dashboard** | [`apps/web`](apps/web) | Next.js 15 (App Router) + TypeScript on Vercel | Distributed host lock, version history, member auth/revocation, rate limiting, Drive OAuth token broker, admin & member web dashboard |
+| **Desktop App** | [`apps/desktop`](apps/desktop) | Electron + TypeScript (Windows, Linux, macOS Intel & Apple Silicon) | Runs Vanilla/Fabric/Paper/Forge server, streams world zips directly with Google Drive, runs local forwarder (`:25570`) & host gate (`:25565`), handles checkpoints & crash recovery |
+| **Shared Protocol & Schemas** | [`packages/shared`](packages/shared) | TypeScript + Zod | Shared types, request/response validation, semver check, offline UUID v3 generator, protocol constants |
+| **State Store** | Upstash Redis | `@upstash/redis` + `@upstash/ratelimit` | Atomic Lua lock (`120s` TTL), monotonic epochs, version history, hashed member tokens, settings, single-use join tickets, web sessions |
+| **World Storage** | Google Drive (`drive.file` scope) | Direct resumable upload/download | World zip bytes travel directly between PCs and Drive—never through Vercel |
+| **Tunnel** | playit.gg | One agent & tunnel per host | Exposes host gate (`:25565`) without port forwarding |
 
-### Connection Path *(Phase 4)*
+### Connection Path
 ```text
 Minecraft Client
   -> 127.0.0.1:25570 (guest desktop forwarder)
@@ -26,21 +32,22 @@ Minecraft Client
   -> Minecraft server (127.0.0.1:25566, online-mode=false, white-list=true)
 ```
 
-### Core Invariants
-1. **At most one host** holds the lock at any time.
-2. **Monotonic epochs**: every lock acquisition increments an integer epoch; stale epochs can never heartbeat, commit, or release.
-3. **Verified uploads only**: a version is committed only after upload verification (checksum + size).
-4. **Linear history**: a commit succeeds only if `parent == latest.version` (compared strictly by integer, never timestamp).
-5. **Safe expiry**: a host that cannot renew its lock stops its server before the `120s` TTL expires (`90s` cutoff in Phase 5).
+### Core Invariants & Security
+1. **At most one host** holds the lock at any time; monotonic epochs reject all stale writes.
+2. **Verified uploads only**: a version is committed only after Google Drive confirms exact byte size and `sha256Checksum`.
+3. **Linear history**: commits succeed only if `parent == latest.version` (compared strictly by integer, never timestamp).
+4. **Safe fail-stop**: a host that cannot renew its lock for `90s` stops its server cleanly before the `120s` TTL expires and keeps changes locally.
+5. **Defense-in-depth**: SHA-256 hashed tokens, `HttpOnly; SameSite=Lax` web sessions + Origin CSRF validation, `SCT1` single-use `30s` join tickets (long-term tokens never cross the tunnel), case-sensitive Minecraft Login Start verification, zip path-traversal & symlink blocking, NBT bounds & 32 MiB GZIP zip-bomb caps, and per-session secret-redacted logs.
 
 ---
 
 ## Prerequisites
 
-- **Node.js** `>= 22`
-- **pnpm** `>= 9` (`npm i -g pnpm`)
+- **Node.js** `>= 22` and **pnpm** `>= 9` (`npm i -g pnpm`)
 - **Upstash Redis** database (free tier works great): [console.upstash.com](https://console.upstash.com)
-- **Docker** *(optional)*: only needed if you want to run the real-Redis Lua integration test locally
+- **Google Cloud project** with Google Drive API enabled & OAuth consent screen set to **In production** (`drive.file` scope)
+- **playit.gg** agent on each host PC (free tier; official Windows/Linux/macOS `.pkg` or Docker)
+- **Docker** *(optional)*: for running the real-Redis Lua integration test locally
 
 ---
 
