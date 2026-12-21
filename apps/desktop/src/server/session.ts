@@ -18,6 +18,7 @@ import {
   type RedeemTicketResponse,
   type ReleaseReason,
   type ReleaseResponse,
+  type Settings,
   type StatusResponse,
   type StorageTransferRequest,
   type StorageTransferResponse,
@@ -38,6 +39,7 @@ import { guardWorldVersionTransition } from "./version-guard.js";
 
 export interface CoordinatorClient {
   status?: () => Promise<StatusResponse>;
+  getSettings?: () => Promise<{ settings: Settings }>;
   join(address?: string): Promise<JoinResponse>;
   heartbeat?: (epoch: number) => Promise<HeartbeatResponse>;
   getDriveToken(purpose: DriveTokenPurpose, epoch?: number): Promise<DriveTokenResponse>;
@@ -86,6 +88,9 @@ export function createHttpCoordinatorClient(options: {
   return {
     status() {
       return requestJson<StatusResponse>("GET", "/api/status");
+    },
+    getSettings() {
+      return requestJson<{ settings: Settings }>("GET", "/api/settings");
     },
     join(address?: string) {
       return requestJson<JoinResponse>("POST", "/api/join", address ? { address } : {});

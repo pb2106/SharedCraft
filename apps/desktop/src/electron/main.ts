@@ -13,6 +13,7 @@ import { HostGateServer } from "../network/gate.js";
 import { getPlayitSetupGuide } from "../network/playit.js";
 import { TakeoverWatcher } from "../network/takeover.js";
 import { LocalStateStore, reapOrphanedServer } from "../server/local-state.js";
+import { getServerAdapter } from "../server/loaders.js";
 import { createHttpCoordinatorClient, HostSessionManager } from "../server/session.js";
 import { redactSecrets, SessionLogger } from "../server/session-logger.js";
 import { importSinglePlayerWorld } from "../storage/import-world.js";
@@ -140,9 +141,19 @@ async function startSessionFlow(): Promise<unknown> {
     token: cfg.memberToken,
   });
 
+  // Fetch the latest Dashboard settings so every change in the web UI takes effect automatically
+  const remoteSettings = await coordinator
+    .getSettings()
+    .then((r) => r.settings)
+    .catch(() => null);
+
+  const effectiveMcVersion = remoteSettings?.mcVersion || cfg.mcVersion || "1.21.4";
+  const effectiveServerType = remoteSettings?.serverType ?? "vanilla";
+
   const session = new HostSessionManager({
     coordinator,
-    mcVersion: cfg.mcVersion || "1.21.4",
+    adapter: getServerAdapter(effectiveServerType),
+    mcVersion: effectiveMcVersion,
     hostAddress: cfg.hostAddress || `127.0.0.1:${DEFAULT_GATE_PORT}`,
     eulaAccepted: cfg.eulaAccepted,
     serverDir: path.join(dataRoot, "server"),
@@ -151,6 +162,11 @@ async function startSessionFlow(): Promise<unknown> {
     backupsDir: path.join(dataRoot, "backups"),
     tempDir: path.join(dataRoot, "tmp"),
     stateFilePath: path.join(dataRoot, "local-state.json"),
+    customProperties: remoteSettings?.serverProperties,
+    checkpointIntervalSec: remoteSettings?.checkpointIntervalSec,
+    memoryMinMb: remoteSettings?.memoryMinMb,
+    memoryMaxMb: remoteSettings?.memoryMaxMb,
+    maxCrashRestarts: remoteSettings?.maxCrashRestarts,
     onLog: (ev) => {
       const safeLine = redactSecrets(ev.line);
       void getSessionLogger().log(`[mc:${ev.stream}] ${safeLine}`).catch(() => {});

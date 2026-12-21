@@ -88,6 +88,9 @@ export const SettingsSchema = z.object({
     .min(MIN_CHECKPOINT_INTERVAL_SEC)
     .max(MAX_CHECKPOINT_INTERVAL_SEC)
     .default(DEFAULT_CHECKPOINT_INTERVAL_SEC),
+  memoryMinMb: z.number().int().min(512).max(32768).default(1024),
+  memoryMaxMb: z.number().int().min(512).max(65536).default(2048),
+  maxCrashRestarts: z.number().int().min(0).max(5).default(3),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 

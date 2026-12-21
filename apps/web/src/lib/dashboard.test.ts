@@ -118,21 +118,43 @@ describe("Phase 6 Dashboard, RBAC, Settings, Token Rotation & Version Restore", 
   it("allows admins to update settings/whitelist, rotate tokens, report progress, and restore old versions ONLY when unlocked", async () => {
     const adminCookie = await loginAs(adminToken);
 
-    // Update whitelist & settings
+    // Update whitelist & expanded settings
     const saveRes = await handleUpdateSettings(
       new Request("http://localhost/api/settings", {
         method: "PUT",
         headers: { cookie: adminCookie, "content-type": "application/json" },
         body: JSON.stringify({
           mcVersion: "1.21.4",
-          serverType: "vanilla",
+          serverType: "fabric",
           whitelist: ["AdminOne", "MemberTwo"],
           checkpointIntervalSec: 180,
+          memoryMinMb: 2048,
+          memoryMaxMb: 4096,
+          maxCrashRestarts: 2,
+          serverProperties: {
+            motd: "Friends SMP",
+            difficulty: "hard",
+            pvp: "false",
+            "view-distance": "12",
+          },
+          mods: [
+            {
+              name: "Lithium",
+              filename: "lithium.jar",
+              sha256: "a".repeat(64),
+              url: "https://example.com/lithium.jar",
+            },
+          ],
         }),
       }),
       deps
     );
     expect(saveRes.status).toBe(200);
+    const savedPayload = await saveRes.json();
+    expect(savedPayload.settings.memoryMaxMb).toBe(4096);
+    expect(savedPayload.settings.maxCrashRestarts).toBe(2);
+    expect(savedPayload.settings.serverProperties.difficulty).toBe("hard");
+    expect(savedPayload.settings.mods).toHaveLength(1);
 
     // Acquire lock as AdminOne and commit v1 and v2
     await handleJoin(
