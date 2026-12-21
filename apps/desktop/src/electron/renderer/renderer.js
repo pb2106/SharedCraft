@@ -15,8 +15,19 @@ const logsEl = document.getElementById("logs");
 const osLabel = document.getElementById("osLabel");
 const playitGuideEl = document.getElementById("playitGuide");
 const playitDownloadLink = document.getElementById("playitDownloadLink");
+const autoStartPlayitCheck = document.getElementById("autoStartPlayitCheck");
+const bgMirrorSyncCheck = document.getElementById("bgMirrorSyncCheck");
+const checkReadyBtn = document.getElementById("checkReadyBtn");
+const syncMirrorBtn = document.getElementById("syncMirrorBtn");
+const readinessListEl = document.getElementById("readinessList");
+const readinessSummaryEl = document.getElementById("readinessSummary");
+const playitAgentStatusEl = document.getElementById("playitAgentStatus");
+const playitToggleBtn = document.getElementById("playitToggleBtn");
+const playitClaimWrap = document.getElementById("playitClaimWrap");
+const playitClaimLink = document.getElementById("playitClaimLink");
 
 let sessionRole = null; // null | "host" | "guest"
+let latestPlayitStatus = null;
 
 function appendLog(text) {
   logsEl.textContent += `${text}\n`;
@@ -30,12 +41,102 @@ function updateButtons() {
   endBtn.textContent = sessionRole === "guest" ? "Disconnect" : "End Session for Everyone";
 }
 
+function renderPlayitStatus(st) {
+  latestPlayitStatus = st;
+  if (!st) return;
+  if (!st.installed) {
+    playitAgentStatusEl.textContent = "Not installed on this PC — install from playit.gg/download or paste a manual address.";
+    playitAgentStatusEl.style.color = "#fcd34d";
+    playitToggleBtn.disabled = true;
+    playitToggleBtn.textContent = "playit Not Found";
+  } else if (st.running) {
+    playitAgentStatusEl.textContent = `Running (PID ${st.pid})${st.detectedAddress ? ` · ${st.detectedAddress}` : ""}`;
+    playitAgentStatusEl.style.color = "#4ade80";
+    playitToggleBtn.disabled = false;
+    playitToggleBtn.textContent = "Stop playit Agent";
+  } else {
+    playitAgentStatusEl.textContent = `Installed (${st.binaryPath}) — stopped (auto-starts when hosting)`;
+    playitAgentStatusEl.style.color = "#9ba6b2";
+    playitToggleBtn.disabled = false;
+    playitToggleBtn.textContent = "Start playit Agent";
+  }
+  if (st.detectedAddress && !hostAddressEl.value) {
+    hostAddressEl.value = st.detectedAddress;
+  }
+  if (st.claimUrl) {
+    playitClaimWrap.style.display = "block";
+    playitClaimLink.dataset.url = st.claimUrl;
+    playitClaimLink.textContent = st.claimUrl;
+  }
+}
+
+function renderReadiness(report) {
+  readinessListEl.innerHTML = "";
+  let errors = 0;
+  let warns = 0;
+  for (const item of report.checks || []) {
+    if (item.status === "error") errors++;
+    if (item.status === "warn") warns++;
+    const row = document.createElement("div");
+    row.style.display = "flex";
+    row.style.justifyContent = "space-between";
+    row.style.gap = "0.75rem";
+    row.style.padding = "0.45rem 0.65rem";
+    row.style.borderRadius = "8px";
+    row.style.background = "#0b1116";
+    row.style.border =
+      item.status === "error"
+        ? "1px solid rgba(239,68,68,0.45)"
+        : item.status === "warn"
+          ? "1px solid rgba(245,158,11,0.45)"
+          : "1px solid rgba(34,197,94,0.35)";
+
+    const left = document.createElement("strong");
+    left.textContent = `${item.status === "ok" ? "✓" : item.status === "warn" ? "!" : "✕"} ${item.label}`;
+    left.style.color = item.status === "ok" ? "#4ade80" : item.status === "warn" ? "#fcd34d" : "#f87171";
+
+    const right = document.createElement("span");
+    right.textContent = item.detail;
+    right.style.color = "#c9d1d9";
+    right.style.textAlign = "right";
+
+    row.appendChild(left);
+    row.appendChild(right);
+    readinessListEl.appendChild(row);
+  }
+  if (errors > 0) {
+    readinessSummaryEl.textContent = `${errors} action(s) needed`;
+    readinessSummaryEl.style.color = "#f87171";
+  } else if (warns > 0) {
+    readinessSummaryEl.textContent = `Ready (${warns} notice)`;
+    readinessSummaryEl.style.color = "#fcd34d";
+  } else {
+    readinessSummaryEl.textContent = "All checks passed — ready to play!";
+    readinessSummaryEl.style.color = "#4ade80";
+  }
+  if (report.playitStatus) {
+    renderPlayitStatus(report.playitStatus);
+  }
+  if (report.overview?.settings?.mcVersion) {
+    mcVersionEl.value = report.overview.settings.mcVersion;
+  }
+}
+
+async function runReadinessCheck() {
+  readinessSummaryEl.textContent = "Checking...";
+  try {
+    const report = await api.checkReadiness();
+    renderReadiness(report);
+  } catch (err) {
+    readinessSummaryEl.textContent = `Check failed: ${err.message}`;
+  }
+}
+
 function renderPlayitGuide(guide) {
   osLabel.textContent = guide.platform;
   playitGuideEl.innerHTML = "";
   for (const method of guide.methods) {
     const details = document.createElement("details");
-    if (method.id === "official") details.open = true;
     const summary = document.createElement("summary");
     summary.style.cursor = "pointer";
     summary.style.fontWeight = "600";
@@ -74,8 +175,11 @@ async function init() {
     memberTokenEl.placeholder = "(token saved — leave blank to keep)";
   }
   eulaCheck.checked = Boolean(cfg.eulaAccepted);
+  autoStartPlayitCheck.checked = cfg.autoStartPlayit !== false;
+  bgMirrorSyncCheck.checked = cfg.backgroundMirrorSync !== false;
   renderPlayitGuide(guide);
   updateButtons();
+  await runReadinessCheck();
 }
 
 eulaLink.addEventListener("click", (e) => {
@@ -88,9 +192,52 @@ playitDownloadLink.addEventListener("click", (e) => {
   api.openExternalLink("https://playit.gg/download");
 });
 
+playitClaimLink.addEventListener("click", (e) => {
+  e.preventDefault();
+  if (playitClaimLink.dataset.url) {
+    api.openExternalLink(playitClaimLink.dataset.url);
+  }
+});
+
+playitToggleBtn.addEventListener("click", async () => {
+  try {
+    playitToggleBtn.disabled = true;
+    const st = latestPlayitStatus?.running ? await api.stopPlayit() : await api.startPlayit();
+    renderPlayitStatus(st);
+  } catch (err) {
+    appendLog(`[playit Error] ${err.message}`);
+  } finally {
+    await runReadinessCheck();
+  }
+});
+
+checkReadyBtn.addEventListener("click", () => void runReadinessCheck());
+
+syncMirrorBtn.addEventListener("click", async () => {
+  try {
+    syncMirrorBtn.disabled = true;
+    statusText.textContent = "Syncing latest world to local files...";
+    const res = await api.syncMirrorNow();
+    if (res.synced) {
+      statusText.textContent = `Local world synced to v${res.version}`;
+    } else {
+      statusText.textContent = `Local sync skipped (${res.reason || "up to date"})`;
+    }
+    await runReadinessCheck();
+  } catch (err) {
+    statusText.textContent = `Sync error: ${err.message}`;
+    appendLog(`[MirrorSync Error] ${err.message}`);
+  } finally {
+    syncMirrorBtn.disabled = false;
+  }
+});
+
+api.onPlayitStatus((st) => renderPlayitStatus(st));
+
 eulaCheck.addEventListener("change", async () => {
   await api.acceptEula(eulaCheck.checked);
   updateButtons();
+  await runReadinessCheck();
 });
 
 saveBtn.addEventListener("click", async () => {
@@ -99,10 +246,13 @@ saveBtn.addEventListener("click", async () => {
     memberToken: memberTokenEl.value,
     hostAddress: hostAddressEl.value,
     mcVersion: mcVersionEl.value,
+    autoStartPlayit: autoStartPlayitCheck.checked,
+    backgroundMirrorSync: bgMirrorSyncCheck.checked,
   });
   memberTokenEl.value = "";
   memberTokenEl.placeholder = "(token saved — leave blank to keep)";
   statusText.textContent = "Settings saved";
+  await runReadinessCheck();
 });
 
 startBtn.addEventListener("click", async () => {

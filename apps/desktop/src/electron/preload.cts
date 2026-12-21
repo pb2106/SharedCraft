@@ -13,10 +13,19 @@ contextBridge.exposeInMainWorld("sharedcraft", {
   importWorld: (ownerMinecraftName: string) =>
     ipcRenderer.invoke("sharedcraft:import-world", ownerMinecraftName),
   exportLogs: () => ipcRenderer.invoke("sharedcraft:export-logs"),
+  // New: Pre-flight readiness & compatibility, managed playit agent, and local mirror sync
+  checkReadiness: () => ipcRenderer.invoke("sharedcraft:check-readiness"),
+  getPlayitStatus: () => ipcRenderer.invoke("sharedcraft:playit-status"),
+  startPlayit: () => ipcRenderer.invoke("sharedcraft:playit-start"),
+  stopPlayit: () => ipcRenderer.invoke("sharedcraft:playit-stop"),
+  syncMirrorNow: () => ipcRenderer.invoke("sharedcraft:sync-mirror-now"),
   onLog: (callback: (event: unknown) => void) => {
     ipcRenderer.on("sharedcraft:log", (_ev, data) => callback(data));
   },
   onProgress: (callback: (event: unknown) => void) => {
     ipcRenderer.on("sharedcraft:progress", (_ev, data) => callback(data));
+  },
+  onPlayitStatus: (callback: (status: unknown) => void) => {
+    ipcRenderer.on("sharedcraft:playit-status", (_ev, data) => callback(data));
   },
 });

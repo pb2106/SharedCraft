@@ -194,8 +194,11 @@ Want to move an existing single-player Minecraft world into SharedCraft as **Ver
 
 ## 3. How to Use SharedCraft Day-to-Day
 
+- **Pre-Flight Readiness & Compatibility Checker:** Both the **Web Dashboard** and **Desktop App** show a live checklist telling you if anything is missing before you join—your whitelist status, required Minecraft version & client loader (`Vanilla`/`Fabric`/`Paper`/`Forge`), required mod count, cloud storage status, and local world sync status.
+- **Zero-Hassle playit.gg Hosting:** After installing `playit` once, SharedCraft Desktop automatically detects, starts, and stops the `playit` agent when you host (and auto-fills your `*.gl.joinmc.link` address).
+- **Background Local World Sync (Guest -> Local):** While you play as a guest on a friend's hosted server, SharedCraft automatically syncs the host's verified checkpoints to your local world folder in the background (with local backup first)—so both PCs stay up to date and host takeover is near-instant.
 - **Starting / Joining:** Open SharedCraft Desktop and click **Start / Join Session**. Connect Minecraft to **`127.0.0.1:25570`**.
-- **Automatic Live Checkpoints:** While hosting, SharedCraft saves a verified snapshot to Google Drive every **5 minutes** (configurable in Dashboard Settings) using `save-off` -> `save-all flush` -> copy -> `save-on` -> upload.
+- **Automatic Live Checkpoints:** While hosting, SharedCraft saves a verified snapshot to cloud storage every **5 minutes** (configurable in Dashboard Settings) using `save-off` -> `save-all flush` -> copy -> `save-on` -> upload.
 - **Stopping as Host — Two Choices:**
   - **Hand Over:** Stops the server, uploads the latest world, and releases the lock for handover. Any online friend with `Can host` automatically races to take over, pulls the world, and starts hosting—players just reconnect to `127.0.0.1:25570`.
   - **End Session for Everyone:** Stops, uploads, and ends the session cleanly so no friend auto-starts a new server.

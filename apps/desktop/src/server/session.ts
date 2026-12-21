@@ -25,7 +25,11 @@ import {
 } from "@sharedcraft/shared";
 import type { TransferProgress } from "../storage/drive-client.js";
 import { downloadWorldArchive, uploadWorldArchive } from "../storage/s3-client.js";
-import { installWorldBundleFromZip, zipWorldBundle } from "../storage/world-bundle.js";
+import {
+  discoverWorldFolders,
+  installWorldBundleFromZip,
+  zipWorldBundle,
+} from "../storage/world-bundle.js";
 import { runLiveCheckpoint, type CheckpointResult } from "./checkpoint.js";
 import { writeEulaFile, writeServerProperties } from "./config.js";
 import { HeartbeatMonitor, type HeartbeatLossReason } from "./heartbeat.js";
@@ -271,33 +275,41 @@ export class HostSessionManager {
         // Our local files are already up to date with the newly committed version — no pull needed!
         this.baseVersion = recovery.committedVersion;
       } else if (joinRes.latest) {
-        // 3. Pull latest world from cloud storage (Google Drive, Cloudflare R2, or S3)
-        await fsp.mkdir(this.options.tempDir, { recursive: true });
-        const tempZip = path.join(
-          this.options.tempDir,
-          `pull-v${joinRes.latest.version}-${crypto.randomBytes(4).toString("hex")}.zip.part`
-        );
-        try {
-          await downloadWorldArchive({
-            coordinator: this.options.coordinator,
-            fileId: joinRes.latest.fileId,
-            destPath: tempZip,
-            expectedSha256: joinRes.latest.sha256,
-            expectedSize: joinRes.latest.size,
-            driveApiBaseUrl: this.options.driveApiBaseUrl,
-            onProgress: (p) => this.options.onProgress?.("download", p),
-            fetchImpl: this.options.fetchImpl,
-          });
-          await installWorldBundleFromZip({
-            zipPath: tempZip,
-            expectedSha256: joinRes.latest.sha256,
-            serverDir: this.options.serverDir,
-            backupsDir: this.options.backupsDir,
-            tempRootDir: this.options.tempDir,
-            levelName,
-          });
-        } finally {
-          await fsp.rm(tempZip, { force: true }).catch(() => {});
+        const localState = await this.stateStore.read();
+        const hasLocalCopy =
+          localState.baseVersion === joinRes.latest.version &&
+          !localState.unsyncedChanges &&
+          discoverWorldFolders(this.options.serverDir, levelName).length > 0;
+
+        if (!hasLocalCopy) {
+          // 3. Pull latest world from cloud storage (Google Drive, Cloudflare R2, or S3)
+          await fsp.mkdir(this.options.tempDir, { recursive: true });
+          const tempZip = path.join(
+            this.options.tempDir,
+            `pull-v${joinRes.latest.version}-${crypto.randomBytes(4).toString("hex")}.zip.part`
+          );
+          try {
+            await downloadWorldArchive({
+              coordinator: this.options.coordinator,
+              fileId: joinRes.latest.fileId,
+              destPath: tempZip,
+              expectedSha256: joinRes.latest.sha256,
+              expectedSize: joinRes.latest.size,
+              driveApiBaseUrl: this.options.driveApiBaseUrl,
+              onProgress: (p) => this.options.onProgress?.("download", p),
+              fetchImpl: this.options.fetchImpl,
+            });
+            await installWorldBundleFromZip({
+              zipPath: tempZip,
+              expectedSha256: joinRes.latest.sha256,
+              serverDir: this.options.serverDir,
+              backupsDir: this.options.backupsDir,
+              tempRootDir: this.options.tempDir,
+              levelName,
+            });
+          } finally {
+            await fsp.rm(tempZip, { force: true }).catch(() => {});
+          }
         }
       }
 

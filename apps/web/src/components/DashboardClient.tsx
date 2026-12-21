@@ -740,6 +740,136 @@ export default function DashboardClient() {
                 )}
               </div>
             </div>
+
+            {/* Join & Host Compatibility Checklist */}
+            <div className="sc-card">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.85rem", flexWrap: "wrap", gap: "0.5rem" }}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: "1.02rem" }}>Join &amp; Host Compatibility Checklist</h2>
+                  <p style={{ margin: "0.2rem 0 0", fontSize: "0.83rem", color: "var(--text-muted)" }}>
+                    Everything required for <strong>{overview.me.minecraftName}</strong> to join or host this server without errors.
+                  </p>
+                </div>
+                {(() => {
+                  const whitelisted = overview.settings.whitelist.includes(overview.me.minecraftName);
+                  const allGood = whitelisted && overview.storageReady;
+                  return (
+                    <span className={`sc-badge ${allGood ? "sc-badge-green" : "sc-badge-amber"}`}>
+                      {allGood ? "Ready to Join" : "Setup Action Needed"}
+                    </span>
+                  );
+                })()}
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "0.65rem" }}>
+                {/* 1. Whitelist */}
+                {(() => {
+                  const whitelisted = overview.settings.whitelist.includes(overview.me.minecraftName);
+                  return (
+                    <div
+                      style={{
+                        padding: "0.7rem 0.85rem",
+                        borderRadius: 10,
+                        background: "var(--surface-2)",
+                        border: whitelisted ? "1px solid rgba(16,185,129,0.35)" : "1px solid rgba(239,68,68,0.45)",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
+                        <strong style={{ fontSize: "0.86rem", color: whitelisted ? "var(--accent-bright)" : "#fca5a5" }}>
+                          {whitelisted ? "✓ Whitelisted" : "✕ Not Whitelisted"}
+                        </strong>
+                        {!whitelisted && isAdmin && (
+                          <button
+                            type="button"
+                            className="sc-btn sc-btn-primary sc-btn-sm"
+                            onClick={async () => {
+                              const updated = {
+                                ...overview.settings,
+                                whitelist: [...overview.settings.whitelist, overview.me.minecraftName],
+                              };
+                              const res = await fetch("/api/settings", {
+                                method: "PUT",
+                                headers: { "content-type": "application/json" },
+                                body: JSON.stringify(updated),
+                              });
+                              if (res.ok) {
+                                setSettingsDraft(updated);
+                                showToast(`Added ${overview.me.minecraftName} to whitelist`);
+                                await fetchOverview();
+                              }
+                            }}
+                          >
+                            Add Me
+                          </button>
+                        )}
+                      </div>
+                      <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "0.25rem" }}>
+                        {whitelisted
+                          ? `Use exact case-sensitive name "${overview.me.minecraftName}" in Minecraft.`
+                          : `Ask an admin to add "${overview.me.minecraftName}" under Settings -> Whitelist.`}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* 2. Client Version & Loader Compatibility */}
+                <div
+                  style={{
+                    padding: "0.7rem 0.85rem",
+                    borderRadius: 10,
+                    background: "var(--surface-2)",
+                    border: "1px solid var(--border)",
+                  }}
+                >
+                  <strong style={{ fontSize: "0.86rem", color: "var(--accent-bright)" }}>
+                    ✓ Minecraft {overview.settings.mcVersion} ({overview.settings.serverType})
+                  </strong>
+                  <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "0.25rem" }}>
+                    {overview.settings.serverType === "fabric" || overview.settings.serverType === "forge"
+                      ? `Client must run ${overview.settings.serverType.toUpperCase()} ${overview.settings.mcVersion} with ${overview.settings.mods.length} matching mod(s).`
+                      : `Standard Vanilla Minecraft ${overview.settings.mcVersion} client works (${overview.settings.serverType} server).`}
+                  </div>
+                </div>
+
+                {/* 3. Cloud World Storage */}
+                <div
+                  style={{
+                    padding: "0.7rem 0.85rem",
+                    borderRadius: 10,
+                    background: "var(--surface-2)",
+                    border: overview.storageReady ? "1px solid rgba(16,185,129,0.35)" : "1px solid rgba(245,158,11,0.45)",
+                  }}
+                >
+                  <strong style={{ fontSize: "0.86rem", color: overview.storageReady ? "var(--accent-bright)" : "#fcd34d" }}>
+                    {overview.storageReady ? "✓ World Storage Ready" : "! Storage Not Linked"}
+                  </strong>
+                  <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "0.25rem" }}>
+                    {overview.storageReady
+                      ? `${overview.storageProvider.toUpperCase()} active · ${overview.latest ? `World at v${overview.latest.version}` : "Ready for v1 import or new world"}.`
+                      : "Admin must link Google Drive or configure R2/S3 env vars in Vercel."}
+                  </div>
+                </div>
+
+                {/* 4. Host / Guest Capabilities */}
+                <div
+                  style={{
+                    padding: "0.7rem 0.85rem",
+                    borderRadius: 10,
+                    background: "var(--surface-2)",
+                    border: "1px solid var(--border)",
+                  }}
+                >
+                  <strong style={{ fontSize: "0.86rem", color: "var(--text)" }}>
+                    {overview.me.canHost ? "✓ Host & Guest Enabled" : "✓ Guest Access Only"}
+                  </strong>
+                  <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "0.25rem" }}>
+                    {overview.me.canHost
+                      ? "Install playit.gg once — SharedCraft Desktop auto-runs it when you host and syncs local world files in the background."
+                      : "Run SharedCraft Desktop and connect Minecraft to 127.0.0.1:25570 whenever a host is online."}
+                  </div>
+                </div>
+              </div>
+            </div>
           </>
         )}
 
@@ -750,7 +880,7 @@ export default function DashboardClient() {
               <div>
                 <h2 style={{ margin: 0, fontSize: "1.05rem" }}>World Version History</h2>
                 <p style={{ margin: "0.2rem 0 0", fontSize: "0.84rem", color: "var(--text-muted)" }}>
-                  Last 5 verified world snapshots are retained on Google Drive. Restore publishes an older snapshot as a new latest version.
+                  Last 5 verified world snapshots are retained in cloud storage. Restore publishes an older snapshot as a new latest version.
                 </p>
               </div>
               {isOnline && (

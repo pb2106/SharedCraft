@@ -4,19 +4,24 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from "electron";
 import {
+  APP_VERSION_HEADER,
   DEFAULT_FORWARDER_PORT,
   DEFAULT_GATE_PORT,
+  MIN_APP_VERSION,
+  type DashboardOverviewResponse,
   type ReleaseReason,
 } from "@sharedcraft/shared";
 import { LocalForwarderServer } from "../network/forwarder.js";
 import { HostGateServer } from "../network/gate.js";
 import { getPlayitSetupGuide } from "../network/playit.js";
+import { PlayitProcessManager } from "../network/playit-runner.js";
 import { TakeoverWatcher } from "../network/takeover.js";
 import { LocalStateStore, reapOrphanedServer } from "../server/local-state.js";
 import { getServerAdapter } from "../server/loaders.js";
 import { createHttpCoordinatorClient, HostSessionManager } from "../server/session.js";
 import { redactSecrets, SessionLogger } from "../server/session-logger.js";
 import { importSinglePlayerWorld } from "../storage/import-world.js";
+import { GuestWorldMirrorSyncer } from "../storage/mirror-sync.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -26,6 +31,8 @@ interface DesktopUserConfig {
   hostAddress: string;
   mcVersion: string;
   canHost: boolean;
+  autoStartPlayit: boolean;
+  backgroundMirrorSync: boolean;
   eulaAccepted: boolean;
   eulaAcceptedAt?: string;
 }
@@ -36,6 +43,8 @@ const DEFAULT_CONFIG: DesktopUserConfig = {
   hostAddress: "",
   mcVersion: "1.21.4",
   canHost: true,
+  autoStartPlayit: true,
+  backgroundMirrorSync: true,
   eulaAccepted: false,
 };
 
@@ -44,6 +53,7 @@ let activeSession: HostSessionManager | null = null;
 let activeGate: HostGateServer | null = null;
 let activeForwarder: LocalForwarderServer | null = null;
 let activeTakeoverWatcher: TakeoverWatcher | null = null;
+let activeMirrorSyncer: GuestWorldMirrorSyncer | null = null;
 let sleepBlockerId: number | null = null;
 let shuttingDown = false;
 let sessionLogger: SessionLogger | null = null;
@@ -108,7 +118,39 @@ function stopSleepPrevention(): void {
   }
 }
 
+let playitManager: PlayitProcessManager | null = null;
+
+function getPlayitManager(): PlayitProcessManager {
+  if (!playitManager) {
+    playitManager = new PlayitProcessManager({
+      onLog: (line) => sendLog(`[playit] ${line}`),
+      onAddressDetected: async (address) => {
+        sendLog(`[playit] Detected tunnel address: ${address}`);
+        const cfg = await loadConfig();
+        if (!cfg.hostAddress) {
+          await saveConfig({ hostAddress: address });
+          sendLog(`[playit] Auto-saved host address: ${address}`);
+        }
+        mainWindow?.webContents.send("sharedcraft:playit-status", playitManager?.getStatus());
+      },
+      onClaimUrlDetected: (url) => {
+        sendLog(`[playit] Claim your agent in browser: ${url}`);
+        mainWindow?.webContents.send("sharedcraft:playit-status", playitManager?.getStatus());
+      },
+      onExit: (code) => {
+        sendLog(`[playit] Agent exited (code ${code ?? "null"})`);
+        mainWindow?.webContents.send("sharedcraft:playit-status", playitManager?.getStatus());
+      },
+    });
+  }
+  return playitManager;
+}
+
 async function stopNetworking(): Promise<void> {
+  if (activeMirrorSyncer) {
+    activeMirrorSyncer.stop();
+    activeMirrorSyncer = null;
+  }
   if (activeTakeoverWatcher) {
     activeTakeoverWatcher.stop();
     activeTakeoverWatcher = null;
@@ -206,6 +248,20 @@ async function startSessionFlow(): Promise<unknown> {
       activeSession = session;
       startSleepPrevention();
 
+      // Auto-launch local playit agent if installed & enabled so hosts don't need a separate terminal
+      if (cfg.autoStartPlayit !== false) {
+        const pm = getPlayitManager();
+        if (pm.getStatus().installed && !pm.getStatus().running) {
+          try {
+            await pm.start();
+            sendLog("[playit] Auto-started playit agent for hosting.");
+            mainWindow?.webContents.send("sharedcraft:playit-status", pm.getStatus());
+          } catch (err) {
+            sendLog(`[playit] Could not auto-start: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+      }
+
       activeGate = new HostGateServer({
         listenPort: DEFAULT_GATE_PORT,
         getActiveEpoch: () => session.getActiveEpoch(),
@@ -231,6 +287,25 @@ async function startSessionFlow(): Promise<unknown> {
     }
 
     if (!isHost && activeForwarder) {
+      // Keep local world files synchronized with the hosted server in the background!
+      if (cfg.backgroundMirrorSync !== false) {
+        activeMirrorSyncer = new GuestWorldMirrorSyncer({
+          coordinator,
+          stateStore: getStateStore(),
+          serverDir: path.join(dataRoot, "server"),
+          backupsDir: path.join(dataRoot, "backups"),
+          tempDir: path.join(dataRoot, "tmp"),
+          pollIntervalMs: 30_000,
+          isHosting: () => activeSession !== null,
+          onSyncStart: (v) => sendLog(`[MirrorSync] Background syncing world v${v} to local files...`),
+          onSyncComplete: (v) => sendLog(`[MirrorSync] Local files are now synced to v${v} (instant takeover ready).`),
+          onProgress: (progress) =>
+            mainWindow?.webContents.send("sharedcraft:progress", { stage: "download", progress }),
+          onError: (err) => sendLog(`[MirrorSync] ${err.message}`),
+        });
+        activeMirrorSyncer.start();
+      }
+
       activeTakeoverWatcher = new TakeoverWatcher({
         canHost: cfg.canHost,
         getStatus: () => coordinator.status(),
@@ -288,6 +363,9 @@ async function gracefulShutdown(): Promise<void> {
     await stopSessionFlow("handover").catch(() => {});
   } else {
     await stopNetworking();
+  }
+  if (playitManager) {
+    await playitManager.stop().catch(() => {});
   }
   stopSleepPrevention();
 }
@@ -352,6 +430,10 @@ function registerIpcHandlers(): void {
       clean.mcVersion = partial.mcVersion.trim();
     }
     if (typeof partial.canHost === "boolean") clean.canHost = partial.canHost;
+    if (typeof partial.autoStartPlayit === "boolean") clean.autoStartPlayit = partial.autoStartPlayit;
+    if (typeof partial.backgroundMirrorSync === "boolean") {
+      clean.backgroundMirrorSync = partial.backgroundMirrorSync;
+    }
     const saved = await saveConfig(clean);
     return { ok: true, hasToken: Boolean(saved.memberToken), eulaAccepted: saved.eulaAccepted };
   });
@@ -365,9 +447,224 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle("sharedcraft:open-external", async (_event, url: string) => {
-    if (url === "https://aka.ms/MinecraftEULA" || url === "https://playit.gg/download") {
+    if (
+      url === "https://aka.ms/MinecraftEULA" ||
+      url === "https://playit.gg/download" ||
+      /^https:\/\/playit\.gg\/claim\/[a-zA-Z0-9_-]+$/.test(url)
+    ) {
       await shell.openExternal(url);
     }
+  });
+
+  ipcMain.handle("sharedcraft:playit-status", async () => getPlayitManager().getStatus());
+  ipcMain.handle("sharedcraft:playit-start", async () => {
+    const status = await getPlayitManager().start();
+    mainWindow?.webContents.send("sharedcraft:playit-status", status);
+    return status;
+  });
+  ipcMain.handle("sharedcraft:playit-stop", async () => {
+    await getPlayitManager().stop();
+    const status = getPlayitManager().getStatus();
+    mainWindow?.webContents.send("sharedcraft:playit-status", status);
+    return status;
+  });
+
+  ipcMain.handle("sharedcraft:sync-mirror-now", async () => {
+    const cfg = await loadConfig();
+    if (!cfg.coordinatorUrl || !cfg.memberToken) {
+      throw new Error("Configure Coordinator URL and Member Token first.");
+    }
+    const dataRoot = getDataRoot();
+    const coordinator = createHttpCoordinatorClient({
+      baseUrl: cfg.coordinatorUrl,
+      token: cfg.memberToken,
+    });
+    const syncer = new GuestWorldMirrorSyncer({
+      coordinator,
+      stateStore: getStateStore(),
+      serverDir: path.join(dataRoot, "server"),
+      backupsDir: path.join(dataRoot, "backups"),
+      tempDir: path.join(dataRoot, "tmp"),
+      isHosting: () => activeSession !== null,
+      onSyncStart: (v) => sendLog(`[MirrorSync] Downloading world v${v} to local files...`),
+      onSyncComplete: (v) => sendLog(`[MirrorSync] Synced local world to v${v}.`),
+      onProgress: (progress) =>
+        mainWindow?.webContents.send("sharedcraft:progress", { stage: "download", progress }),
+    });
+    return syncer.syncOnce();
+  });
+
+  ipcMain.handle("sharedcraft:check-readiness", async () => {
+    const cfg = await loadConfig();
+    const playitStatus = getPlayitManager().getStatus();
+    const localState = await getStateStore().read();
+
+    const checks: Array<{
+      id: string;
+      label: string;
+      status: "ok" | "warn" | "error";
+      detail: string;
+    }> = [];
+
+    checks.push({
+      id: "eula",
+      label: "Mojang EULA",
+      status: cfg.eulaAccepted ? "ok" : "error",
+      detail: cfg.eulaAccepted ? "Accepted" : "Check the EULA box below before starting",
+    });
+
+    if (!cfg.coordinatorUrl || !cfg.memberToken) {
+      checks.push({
+        id: "coordinator",
+        label: "Coordinator Connection",
+        status: "error",
+        detail: "Enter your Coordinator URL and Member Token and click Save Settings",
+      });
+      return { checks, playitStatus, localState, overview: null };
+    }
+
+    let overview: DashboardOverviewResponse | null = null;
+    try {
+      const base = cfg.coordinatorUrl.replace(/\/+$/, "");
+      const res = await fetch(`${base}/api/dashboard/overview`, {
+        headers: {
+          authorization: `Bearer ${cfg.memberToken}`,
+          [APP_VERSION_HEADER]: MIN_APP_VERSION,
+        },
+      });
+      if (res.status === 426) {
+        checks.push({
+          id: "coordinator",
+          label: "App Version",
+          status: "error",
+          detail: "Desktop app is outdated (HTTP 426). Download the latest installer from your admin.",
+        });
+      } else if (res.status === 401) {
+        checks.push({
+          id: "coordinator",
+          label: "Member Token",
+          status: "error",
+          detail: "Token is invalid or revoked. Ask your admin for a new token.",
+        });
+      } else if (!res.ok) {
+        checks.push({
+          id: "coordinator",
+          label: "Coordinator Connection",
+          status: "error",
+          detail: `Coordinator returned HTTP ${res.status}`,
+        });
+      } else {
+        overview = (await res.json()) as DashboardOverviewResponse;
+        checks.push({
+          id: "coordinator",
+          label: "Coordinator & Account",
+          status: "ok",
+          detail: `Signed in as ${overview.me.minecraftName} (${overview.me.role}, ${overview.me.canHost ? "can host" : "guest only"})`,
+        });
+
+        // Whitelist check
+        const whitelisted = overview.settings.whitelist.includes(overview.me.minecraftName);
+        checks.push({
+          id: "whitelist",
+          label: "Server Whitelist",
+          status: whitelisted ? "ok" : "error",
+          detail: whitelisted
+            ? `Whitelisted as "${overview.me.minecraftName}" (use this exact case-sensitive name in Minecraft)`
+            : `Not on whitelist! Ask your admin to add "${overview.me.minecraftName}" in Dashboard -> Settings.`,
+        });
+
+        // Compatibility check
+        const loader = overview.settings.serverType;
+        const clientNote =
+          loader === "fabric" || loader === "forge"
+            ? `Requires ${loader.toUpperCase()} ${overview.settings.mcVersion} client (${overview.settings.mods.length} mods)`
+            : `Vanilla Minecraft ${overview.settings.mcVersion} client works (${loader} server)`;
+        checks.push({
+          id: "compat",
+          label: "Client Compatibility",
+          status: "ok",
+          detail: clientNote,
+        });
+
+        // Storage check
+        checks.push({
+          id: "storage",
+          label: "Cloud World Storage",
+          status: overview.storageReady ? "ok" : "error",
+          detail: overview.storageReady
+            ? `${overview.storageProvider.toUpperCase()} connected`
+            : `${overview.storageProvider.toUpperCase()} is not linked yet (admin must configure it in Dashboard/Vercel)`,
+        });
+
+        // Local world mirror sync check
+        const remoteVer = overview.latest?.version ?? 0;
+        const localVer = localState.baseVersion;
+        if (remoteVer === 0) {
+          checks.push({
+            id: "world",
+            label: "Local World Sync",
+            status: "warn",
+            detail: "No world uploaded yet — import a world or start hosting to create v1",
+          });
+        } else if (localVer === remoteVer && !localState.unsyncedChanges) {
+          checks.push({
+            id: "world",
+            label: "Local World Sync",
+            status: "ok",
+            detail: `Up to date (local v${localVer} == server v${remoteVer})`,
+          });
+        } else {
+          checks.push({
+            id: "world",
+            label: "Local World Sync",
+            status: "warn",
+            detail: `Local v${localVer} behind server v${remoteVer} — click "Sync Local World Now" or it will auto-sync`,
+          });
+        }
+      }
+    } catch (err) {
+      checks.push({
+        id: "coordinator",
+        label: "Coordinator Connection",
+        status: "error",
+        detail: `Cannot reach ${cfg.coordinatorUrl} (${err instanceof Error ? err.message : String(err)})`,
+      });
+    }
+
+    // Playit check (relevant for hosts)
+    if (!overview || overview.me.canHost) {
+      if (!playitStatus.installed && !cfg.hostAddress) {
+        checks.push({
+          id: "playit",
+          label: "playit.gg Host Tunnel",
+          status: "warn",
+          detail: "playit agent not installed & no tunnel address saved (required to host for remote friends)",
+        });
+      } else if (playitStatus.installed && !playitStatus.running) {
+        checks.push({
+          id: "playit",
+          label: "playit.gg Host Tunnel",
+          status: "ok",
+          detail: `Installed (${path.basename(playitStatus.binaryPath!)}) — will auto-start when you host`,
+        });
+      } else if (playitStatus.running) {
+        checks.push({
+          id: "playit",
+          label: "playit.gg Host Tunnel",
+          status: "ok",
+          detail: `Running (PID ${playitStatus.pid})${cfg.hostAddress ? ` · ${cfg.hostAddress}` : ""}`,
+        });
+      } else {
+        checks.push({
+          id: "playit",
+          label: "playit.gg Host Tunnel",
+          status: "ok",
+          detail: `Manual tunnel address configured (${cfg.hostAddress})`,
+        });
+      }
+    }
+
+    return { checks, playitStatus, localState, overview };
   });
 
   ipcMain.handle("sharedcraft:start-session", () => startSessionFlow());

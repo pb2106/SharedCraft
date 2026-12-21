@@ -108,7 +108,29 @@
           <input id="mcVersion" type="text" placeholder="1.21.4" />
         </div>
       </div>
-      <button id="saveBtn" class="btn-secondary">Save Settings</button>
+      <div style="display: flex; gap: 1.25rem; flex-wrap: wrap; margin-bottom: 0.75rem; font-size: 0.85rem">
+        <label style="display: inline-flex; align-items: center; gap: 0.4rem; color: #e6edf3; margin: 0; cursor: pointer">
+          <input id="autoStartPlayitCheck" type="checkbox" checked />
+          Auto-run installed <code>playit</code> agent when hosting
+        </label>
+        <label style="display: inline-flex; align-items: center; gap: 0.4rem; color: #e6edf3; margin: 0; cursor: pointer">
+          <input id="bgMirrorSyncCheck" type="checkbox" checked />
+          Auto-sync hosted world to local files while playing as guest
+        </label>
+      </div>
+      <div style="display: flex; gap: 0.6rem; flex-wrap: wrap">
+        <button id="saveBtn" class="btn-secondary">Save Settings</button>
+        <button id="checkReadyBtn" class="btn-secondary">Check Readiness &amp; Compatibility</button>
+        <button id="syncMirrorBtn" class="btn-secondary">Sync Local World Now</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem">
+        <label style="margin: 0; color: #e6edf3; font-weight: 600">Pre-Flight Readiness &amp; Compatibility</label>
+        <span id="readinessSummary" style="font-size: 0.8rem; color: #9ba6b2">Checking...</span>
+      </div>
+      <div id="readinessList" style="display: grid; gap: 0.4rem; font-size: 0.84rem"></div>
     </div>
 
     <div class="card">
@@ -128,9 +150,18 @@
     </div>
 
     <div class="card">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem">
-        <label style="margin: 0">playit.gg Host Tunnel Setup (<span id="osLabel">...</span> — target local port <code>25565</code>)</label>
-        <a id="playitDownloadLink" href="#">playit.gg/download</a>
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem; flex-wrap: wrap; gap: 0.5rem">
+        <div>
+          <label style="margin: 0; color: #e6edf3; font-weight: 600">playit.gg Host Tunnel (<span id="osLabel">...</span> — target port <code>25565</code>)</label>
+          <div id="playitAgentStatus" style="font-size: 0.82rem; color: #9ba6b2; margin-top: 0.15rem">Detecting local playit binary...</div>
+        </div>
+        <div style="display: flex; gap: 0.5rem; align-items: center">
+          <button id="playitToggleBtn" class="btn-secondary" style="padding: 0.4rem 0.8rem; font-size: 0.82rem">Start playit Agent</button>
+          <a id="playitDownloadLink" href="#" style="font-size: 0.84rem">playit.gg/download</a>
+        </div>
+      </div>
+      <div id="playitClaimWrap" style="display: none; margin-bottom: 0.5rem; font-size: 0.84rem">
+        First-time agent link: <a id="playitClaimLink" href="#">Open claim URL in browser</a>
       </div>
       <div id="playitGuide" style="font-size: 0.85rem; color: #c9d1d9"></div>
     </div>
