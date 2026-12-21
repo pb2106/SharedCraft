@@ -103,10 +103,23 @@ export const HeartbeatRequestSchema = z.object({
 });
 export type HeartbeatRequest = z.infer<typeof HeartbeatRequestSchema>;
 
+export const ReleaseReasonSchema = z.enum(["handover", "end_session"]).default("end_session");
+export type ReleaseReason = z.infer<typeof ReleaseReasonSchema>;
+
 export const ReleaseRequestSchema = z.object({
   epoch: z.number().int().positive(),
+  reason: ReleaseReasonSchema.optional(),
 });
 export type ReleaseRequest = z.infer<typeof ReleaseRequestSchema>;
+
+export const SessionModeSchema = z.enum(["active", "handover", "ended"]);
+export type SessionMode = z.infer<typeof SessionModeSchema>;
+
+export interface SessionState {
+  mode: SessionMode;
+  updatedAt: string;
+  lastHostName?: string;
+}
 
 export const CommitRequestSchema = z.object({
   epoch: z.number().int().positive(),
@@ -129,6 +142,7 @@ export type CreateMemberRequest = z.infer<typeof CreateMemberRequestSchema>;
 export interface StatusResponse {
   lock: Lock | null;
   latest: HistoryEntry | null;
+  sessionState: SessionState | null;
   serverTime: string;
 }
 

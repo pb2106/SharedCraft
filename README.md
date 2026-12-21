@@ -2,7 +2,7 @@
 
 SharedCraft lets a small friend group share a single **Minecraft Java** world where **any permitted member can host** from their own PC—no paid 24/7 server required.
 
-> **Current Status:** **Phase 1 (Coordinator API)**, **Phase 2 (Google Drive Storage)**, **Phase 3 (Vanilla Server Runner & Electron UI)**, and **Phase 4 (Gate, Forwarder & playit.gg)** are complete. Phases 5–7 (anti-crash/takeover, web dashboard, and modded loaders) will be added phase by phase and documented here as each lands.
+> **Current Status:** **Phase 1 (Coordinator API)**, **Phase 2 (Google Drive Storage)**, **Phase 3 (Vanilla Server Runner & Electron UI)**, **Phase 4 (Gate, Forwarder & playit.gg)**, and **Phase 5 (Heartbeat, Anti-Crash & Takeover)** are complete. Phases 6–7 (web dashboard/import/rollback and modded loaders/CI release) will be added phase by phase.
 
 ---
 
@@ -356,12 +356,28 @@ Point your playit.gg Minecraft Java TCP tunnel to **local port `25565`** (Shared
 
 ---
 
+### Phase 5: Heartbeat, Checkpoints, Anti-Crash & Host Takeover
+
+#### Automatic resilience built into the Desktop App
+- **90-second heartbeat fail-stop**: While hosting, the main process renews the lock every `30s`. If renewal fails for `90s` (30s before the `120s` lock TTL expires) or the API returns `409 LOCK_LOST`, the app stops the Minecraft server cleanly and keeps all world changes locally (`unsyncedChanges: true`) so nothing is lost.
+- **Live checkpoints** (every `5 min` by default): Sends `save-off` -> `save-all flush` -> waits for `Saved the game` -> copies world folders -> **always** sends `save-on` (even if copy fails) -> zips & uploads the copy outside the paused window.
+- **Crash recovery**:
+  - **Server crash**: Automatically restarts from local files up to **3 attempts**; if it still crashes, preserves local files without overwriting.
+  - **App crash**: Persists `local-state.json` (`baseVersion`, `unsyncedChanges`, `activePid`). On relaunch, automatically detects and stops any orphaned Minecraft server process.
+  - **Old host returning late**: On next start, unsynced local changes are uploaded **only** if `localBaseVersion === remoteLatestVersion`. If another friend already took over and committed a newer version, your local unsynced changes are safely copied into `backups/unsynced-conflict-...` before pulling the newer world.
+- **Two Stop Choices**:
+  - **Hand Over**: Stops the server, uploads & commits the latest world, and releases with `reason: "handover"`. Any online friend with `canHost: true` automatically races to acquire the lock, pulls the world, and starts hosting; players simply reconnect to `127.0.0.1:25570`.
+  - **End Session for Everyone**: Stops, uploads, commits, and releases with `reason: "end_session"`. Friends' apps do not auto-takeover and disconnect cleanly.
+- **Sleep & Shutdown Protection**: Uses Electron `powerSaveBlocker` (`prevent-app-suspension`) while hosting, and intercepts window close / OS `SIGTERM` / `SIGINT` to save, upload, commit, and hand over cleanly before exiting.
+
+---
+
 ## 6. Roadmap
 
 - [x] **Phase 1**: Monorepo layout & atomic coordinator API
 - [x] **Phase 2**: Google Drive storage (admin OAuth, short-lived tokens, resumable streaming zip sync, SHA-256 verification, backups, 5-version retention)
 - [x] **Phase 3**: Vanilla Minecraft server runner, Java auto-detection/download, EULA UI, start/stop sync lifecycle
 - [x] **Phase 4**: Single-use join tickets, local forwarder (`127.0.0.1:25570`), host gate (`:25565`), offline UUID whitelist, playit.gg setup
-- [ ] **Phase 5**: Heartbeat fail-stop (`90s`), live checkpoints (`save-off`/`save-all flush`/`save-on`), crash recovery, host handover & takeover
+- [x] **Phase 5**: Heartbeat fail-stop (`90s`), live checkpoints (`save-off`/`save-all flush`/`save-on`), crash recovery, host handover & takeover
 - [ ] **Phase 6**: Admin dashboard, live whitelist & settings, version restore, single-player world import wizard
 - [ ] **Phase 7**: Fabric, Paper & Forge support, mod/plugin sync, cross-OS CI installers (Windows, Linux, macOS Intel & Apple Silicon), log redaction & export

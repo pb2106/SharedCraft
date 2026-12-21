@@ -10,6 +10,7 @@ export const REDIS_KEYS = {
   DRIVE_CONFIG: "sharedcraft:drive:config",
   DRIVE_OAUTH_STATE_PREFIX: "sharedcraft:drive:oauth_state:",
   TICKET_PREFIX: "sharedcraft:ticket:",
+  SESSION_STATE: "sharedcraft:session_state",
 } as const;
 
 export interface RedisAdapter {

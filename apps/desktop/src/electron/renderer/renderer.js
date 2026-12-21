@@ -8,7 +8,8 @@ const saveBtn = document.getElementById("saveBtn");
 const eulaCheck = document.getElementById("eulaCheck");
 const eulaLink = document.getElementById("eulaLink");
 const startBtn = document.getElementById("startBtn");
-const stopBtn = document.getElementById("stopBtn");
+const handoverBtn = document.getElementById("handoverBtn");
+const endBtn = document.getElementById("endBtn");
 const statusText = document.getElementById("statusText");
 const logsEl = document.getElementById("logs");
 const osLabel = document.getElementById("osLabel");
@@ -24,7 +25,8 @@ function appendLog(text) {
 
 function updateButtons() {
   startBtn.disabled = running || !eulaCheck.checked;
-  stopBtn.disabled = !running;
+  handoverBtn.disabled = !running;
+  endBtn.disabled = !running;
 }
 
 function renderPlayitGuide(guide) {
@@ -126,21 +128,35 @@ startBtn.addEventListener("click", async () => {
   }
 });
 
-stopBtn.addEventListener("click", async () => {
+async function handleStop(reason) {
   try {
-    statusText.textContent = "Stopping server, zipping & uploading...";
-    stopBtn.disabled = true;
-    const res = await api.stopSession();
+    statusText.textContent =
+      reason === "handover"
+        ? "Handing over: stopping server, zipping & uploading..."
+        : "Ending session: stopping server, zipping & uploading...";
+    handoverBtn.disabled = true;
+    endBtn.disabled = true;
+    const res = await api.stopSession(reason);
     running = false;
-    statusText.textContent = `Synced version v${res.committedVersion}`;
-    appendLog(`[SharedCraft] Stopped and committed v${res.committedVersion} (${res.size} bytes).`);
+    if (res && res.committedVersion) {
+      statusText.textContent =
+        reason === "handover"
+          ? `Handed over at v${res.committedVersion}`
+          : `Session ended at v${res.committedVersion}`;
+      appendLog(`[SharedCraft] Stopped (${reason}) and committed v${res.committedVersion} (${res.size} bytes).`);
+    } else {
+      statusText.textContent = "Disconnected";
+    }
   } catch (err) {
     statusText.textContent = `Stop error: ${err.message}`;
     appendLog(`[Error] ${err.message}`);
   } finally {
     updateButtons();
   }
-});
+}
+
+handoverBtn.addEventListener("click", () => void handleStop("handover"));
+endBtn.addEventListener("click", () => void handleStop("end_session"));
 
 api.onLog((ev) => appendLog(`[${ev.stream}] ${ev.line}`));
 api.onProgress(({ stage, progress }) => {

@@ -3,30 +3,42 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import {
   APP_VERSION_HEADER,
+  DEFAULT_CHECKPOINT_INTERVAL_SEC,
+  HEARTBEAT_FAIL_STOP_MS,
+  HEARTBEAT_INTERVAL_MS,
   MIN_APP_VERSION,
   type CommitRequest,
   type CommitResponse,
   type DriveTokenPurpose,
   type DriveTokenResponse,
+  type HeartbeatResponse,
   type IssueTicketResponse,
   type JoinResponse,
   type Lock,
   type RedeemTicketResponse,
+  type ReleaseReason,
   type ReleaseResponse,
+  type StatusResponse,
 } from "@sharedcraft/shared";
 import { resumableDownload, resumableUpload, type TransferProgress } from "../storage/drive-client";
 import { installWorldBundleFromZip, zipWorldBundle } from "../storage/world-bundle";
+import { runLiveCheckpoint, type CheckpointResult } from "./checkpoint";
 import { writeEulaFile, writeServerProperties } from "./config";
+import { HeartbeatMonitor, type HeartbeatLossReason } from "./heartbeat";
 import { ensureJavaRuntime } from "./java";
+import { LocalStateStore } from "./local-state";
+import { recoverUnsyncedChanges, type RecoveryOutcome } from "./recovery";
 import { MinecraftServerRunner, type ParsedLogEvent } from "./runner";
 import type { ServerTypeAdapter } from "./types";
 import { VanillaServerAdapter } from "./vanilla";
 
 export interface CoordinatorClient {
+  status?: () => Promise<StatusResponse>;
   join(address?: string): Promise<JoinResponse>;
+  heartbeat?: (epoch: number) => Promise<HeartbeatResponse>;
   getDriveToken(purpose: DriveTokenPurpose, epoch?: number): Promise<DriveTokenResponse>;
   commit(payload: CommitRequest): Promise<CommitResponse>;
-  release(epoch: number): Promise<ReleaseResponse>;
+  release(epoch: number, reason?: ReleaseReason): Promise<ReleaseResponse>;
   issueTicket?: () => Promise<IssueTicketResponse>;
   redeemTicket?: (ticket: string, epoch: number) => Promise<RedeemTicketResponse>;
 }
@@ -36,20 +48,20 @@ export function createHttpCoordinatorClient(options: {
   token: string;
   appVersion?: string;
   fetchImpl?: typeof fetch;
-}): CoordinatorClient & Required<Pick<CoordinatorClient, "issueTicket" | "redeemTicket">> {
+}): Required<CoordinatorClient> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
   const appVersion = options.appVersion ?? MIN_APP_VERSION;
 
-  async function postJson<T>(endpoint: string, body: unknown): Promise<T> {
+  async function requestJson<T>(method: "GET" | "POST", endpoint: string, body?: unknown): Promise<T> {
     const res = await fetchImpl(`${baseUrl}${endpoint}`, {
-      method: "POST",
+      method,
       headers: {
         authorization: `Bearer ${options.token}`,
         [APP_VERSION_HEADER]: appVersion,
-        "content-type": "application/json",
+        ...(body !== undefined ? { "content-type": "application/json" } : {}),
       },
-      body: JSON.stringify(body),
+      body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     const data = (await res.json().catch(() => ({}))) as T & { error?: string; code?: string };
     if (!res.ok) {
@@ -59,26 +71,33 @@ export function createHttpCoordinatorClient(options: {
   }
 
   return {
+    status() {
+      return requestJson<StatusResponse>("GET", "/api/status");
+    },
     join(address?: string) {
-      return postJson<JoinResponse>("/api/join", address ? { address } : {});
+      return requestJson<JoinResponse>("POST", "/api/join", address ? { address } : {});
+    },
+    heartbeat(epoch: number) {
+      return requestJson<HeartbeatResponse>("POST", "/api/heartbeat", { epoch });
     },
     getDriveToken(purpose: DriveTokenPurpose, epoch?: number) {
-      return postJson<DriveTokenResponse>(
+      return requestJson<DriveTokenResponse>(
+        "POST",
         "/api/drive/token",
         epoch !== undefined ? { purpose, epoch } : { purpose }
       );
     },
     commit(payload: CommitRequest) {
-      return postJson<CommitResponse>("/api/commit", payload);
+      return requestJson<CommitResponse>("POST", "/api/commit", payload);
     },
-    release(epoch: number) {
-      return postJson<ReleaseResponse>("/api/release", { epoch });
+    release(epoch: number, reason: ReleaseReason = "end_session") {
+      return requestJson<ReleaseResponse>("POST", "/api/release", { epoch, reason });
     },
     issueTicket() {
-      return postJson<IssueTicketResponse>("/api/tickets", {});
+      return requestJson<IssueTicketResponse>("POST", "/api/tickets", {});
     },
     redeemTicket(ticket: string, epoch: number) {
-      return postJson<RedeemTicketResponse>("/api/tickets/redeem", { ticket, epoch });
+      return requestJson<RedeemTicketResponse>("POST", "/api/tickets/redeem", { ticket, epoch });
     },
   };
 }
@@ -94,25 +113,34 @@ export interface HostSessionOptions {
   runtimesDir: string;
   backupsDir: string;
   tempDir: string;
+  stateFilePath?: string;
   levelName?: string;
   customProperties?: Record<string, string>;
   memoryMinMb?: number;
   memoryMaxMb?: number;
+  heartbeatIntervalMs?: number;
+  heartbeatFailStopMs?: number;
+  checkpointIntervalSec?: number;
+  maxCrashRestarts?: number;
   driveUploadBaseUrl?: string;
   driveApiBaseUrl?: string;
   fetchImpl?: typeof fetch;
-  /**
-   * Optional override for testing the full Start/Stop lifecycle with a custom command instead of JVM.
-   */
+  now?: () => number;
   spawnCommandOverride?: { command: string; args: string[] };
   onLog?: (event: { stream: "stdout" | "stderr" } & ParsedLogEvent) => void;
   onProgress?: (stage: "download" | "upload", progress: TransferProgress) => void;
+  onLockLost?: (reason: HeartbeatLossReason, detail: string) => void;
+  onCheckpoint?: (result: CheckpointResult) => void;
+  onServerRestarted?: (attempt: number) => void;
+  onCrashLimitReached?: (attempts: number) => void;
+  onRecovery?: (outcome: RecoveryOutcome) => void;
 }
 
 export interface StartSessionResult {
   role: "host" | "guest";
   lock: Lock | null;
   baseVersion: number;
+  recovery?: RecoveryOutcome;
 }
 
 export interface StopSessionResult {
@@ -120,21 +148,41 @@ export interface StopSessionResult {
   fileId: string;
   sha256: string;
   size: number;
+  reason: ReleaseReason;
 }
 
 export class HostSessionManager {
   private readonly runner = new MinecraftServerRunner();
+  private readonly stateStore: LocalStateStore;
+  private heartbeatMonitor: HeartbeatMonitor | null = null;
+  private checkpointTimer: NodeJS.Timeout | null = null;
+  private checkpointInFlight = false;
   private activeEpoch: number | null = null;
   private baseVersion = 0;
+  private launchSpec: { command: string; args: string[] } | null = null;
+  private crashAttempts = 0;
+  private intentionalStop = false;
 
   constructor(private readonly options: HostSessionOptions) {
+    this.stateStore = new LocalStateStore(
+      options.stateFilePath ?? path.join(path.dirname(options.serverDir), "local-state.json")
+    );
     if (options.onLog) {
       this.runner.on("log", options.onLog);
     }
+    this.runner.on("exit", (info: { code: number | null; signal: NodeJS.Signals | null; expected: boolean }) => {
+      if (!info.expected && !this.intentionalStop && this.activeEpoch !== null) {
+        void this.handleUnexpectedCrash();
+      }
+    });
   }
 
   getRunner(): MinecraftServerRunner {
     return this.runner;
+  }
+
+  getStateStore(): LocalStateStore {
+    return this.stateStore;
   }
 
   getActiveEpoch(): number | null {
@@ -145,8 +193,16 @@ export class HostSessionManager {
     return this.baseVersion;
   }
 
+  getHeartbeatMonitor(): HeartbeatMonitor | null {
+    return this.heartbeatMonitor;
+  }
+
   /**
-   * Start flow: EULA check -> join -> pull latest world (if any) -> prepare jar & Java -> run server.
+   * Start flow:
+   * 1. EULA check -> join.
+   * 2. If host: recover any local unsynced changes (upload if parent is still latest, else back up).
+   * 3. Pull latest world from Drive if needed -> prepare jar & Java -> write config -> launch server.
+   * 4. Persist local state (baseVersion, activePid, unsyncedChanges=true) & start heartbeat + checkpoint loops.
    */
   async startSession(): Promise<StartSessionResult> {
     if (!this.options.eulaAccepted) {
@@ -155,7 +211,6 @@ export class HostSessionManager {
       );
     }
 
-    // 1. Join (acquire host lock or discover existing host)
     const joinRes = await this.options.coordinator.join(this.options.hostAddress);
     if (joinRes.role !== "host" || !joinRes.lock) {
       return {
@@ -167,12 +222,35 @@ export class HostSessionManager {
 
     this.activeEpoch = joinRes.lock.epoch;
     this.baseVersion = joinRes.latest?.version ?? 0;
+    this.crashAttempts = 0;
+    this.intentionalStop = false;
 
     try {
       const levelName = this.options.levelName ?? "world";
 
-      // 2. Pull latest world from Google Drive if one exists
-      if (joinRes.latest) {
+      // 2. Recover any local unsynced changes before pulling
+      const recovery = await recoverUnsyncedChanges({
+        stateStore: this.stateStore,
+        coordinator: this.options.coordinator,
+        epoch: this.activeEpoch,
+        remoteLatestVersion: this.baseVersion,
+        serverDir: this.options.serverDir,
+        backupsDir: this.options.backupsDir,
+        tempDir: this.options.tempDir,
+        levelName,
+        driveUploadBaseUrl: this.options.driveUploadBaseUrl,
+        fetchImpl: this.options.fetchImpl,
+        onProgress: (p) => this.options.onProgress?.("upload", p),
+      });
+      if (recovery.action !== "none") {
+        this.options.onRecovery?.(recovery);
+      }
+
+      if (recovery.action === "uploaded") {
+        // Our local files are already up to date with the newly committed version — no pull needed!
+        this.baseVersion = recovery.committedVersion;
+      } else if (joinRes.latest) {
+        // 3. Pull latest world from Google Drive
         const dlToken = await this.options.coordinator.getDriveToken("download");
         await fsp.mkdir(this.options.tempDir, { recursive: true });
         const tempZip = path.join(
@@ -203,75 +281,97 @@ export class HostSessionManager {
         }
       }
 
-      // 3. Write EULA and enforced server.properties
+      // 4. Write EULA & enforced server.properties
       await writeEulaFile(this.options.serverDir, this.options.eulaAccepted);
       await writeServerProperties(this.options.serverDir, {
         levelName,
         customProperties: this.options.customProperties,
       });
 
-      // 4. Prepare server jar & Java runtime, then launch
-      let command: string;
-      let args: string[];
-
-      if (this.options.spawnCommandOverride) {
-        command = this.options.spawnCommandOverride.command;
-        args = this.options.spawnCommandOverride.args;
-      } else {
-        const adapter = this.options.adapter ?? new VanillaServerAdapter();
-        const prepared = await adapter.prepareServer({
-          serverDir: this.options.serverDir,
-          cacheDir: this.options.cacheDir,
-          mcVersion: this.options.mcVersion,
-          fetchImpl: this.options.fetchImpl,
-        });
-        const java = await ensureJavaRuntime({
-          requiredMajorVersion: prepared.javaMajorVersion,
-          runtimesDir: this.options.runtimesDir,
-          fetchImpl: this.options.fetchImpl,
-        });
-        const minMb = this.options.memoryMinMb ?? 1024;
-        const maxMb = this.options.memoryMaxMb ?? 2048;
-        command = java.javaBin;
-        args = [`-Xms${minMb}M`, `-Xmx${maxMb}M`, ...prepared.launchArgs];
-      }
-
+      // 5. Resolve launch command & start server
+      this.launchSpec = await this.resolveLaunchSpec();
       await this.runner.start({
-        command,
-        args,
+        command: this.launchSpec.command,
+        args: this.launchSpec.args,
         cwd: this.options.serverDir,
       });
+
+      // 6. Persist active local state (unsyncedChanges=true while server is live)
+      await this.stateStore.write({
+        baseVersion: this.baseVersion,
+        unsyncedChanges: true,
+        activePid: this.runner.getPid(),
+        activeEpoch: this.activeEpoch,
+        serverDir: this.options.serverDir,
+        updatedAt: new Date().toISOString(),
+      });
+
+      // 7. Start heartbeat monitor & live checkpoint loop
+      this.startBackgroundLoops();
 
       return {
         role: "host",
         lock: joinRes.lock,
         baseVersion: this.baseVersion,
+        recovery,
       };
     } catch (err) {
-      // If startup failed after acquiring the lock, release the lock so another friend can host
+      this.stopBackgroundLoops();
       const epochToRelease = this.activeEpoch;
       this.activeEpoch = null;
       if (epochToRelease !== null) {
-        await this.options.coordinator.release(epochToRelease).catch(() => {});
+        await this.options.coordinator.release(epochToRelease, "end_session").catch(() => {});
       }
       throw err;
     }
   }
 
+  async runCheckpointNow(): Promise<CheckpointResult> {
+    if (this.activeEpoch === null) {
+      throw new Error("Cannot run checkpoint: no active host session");
+    }
+    if (this.checkpointInFlight) {
+      throw new Error("A checkpoint is already in progress");
+    }
+    this.checkpointInFlight = true;
+    try {
+      const result = await runLiveCheckpoint({
+        runner: this.runner,
+        coordinator: this.options.coordinator,
+        epoch: this.activeEpoch,
+        baseVersion: this.baseVersion,
+        serverDir: this.options.serverDir,
+        tempDir: this.options.tempDir,
+        levelName: this.options.levelName,
+        driveUploadBaseUrl: this.options.driveUploadBaseUrl,
+        fetchImpl: this.options.fetchImpl,
+        onProgress: (p) => this.options.onProgress?.("upload", p),
+      });
+      this.baseVersion = result.committedVersion;
+      await this.stateStore.patch({ baseVersion: this.baseVersion });
+      this.options.onCheckpoint?.(result);
+      return result;
+    } finally {
+      this.checkpointInFlight = false;
+    }
+  }
+
   /**
-   * Stop flow: send `stop` -> wait for exit -> zip all world folders -> upload -> commit -> release.
+   * Stop flow: stop loops -> stop MC server -> wait for exit -> zip -> upload -> commit -> release.
+   * Supports two stop choices: `"handover"` (can-host friends race to take over) or `"end_session"`.
    */
-  async stopSession(): Promise<StopSessionResult> {
+  async stopSession(reason: ReleaseReason = "end_session"): Promise<StopSessionResult> {
     if (this.activeEpoch === null) {
       throw new Error("No active host session to stop");
     }
     const epoch = this.activeEpoch;
     const levelName = this.options.levelName ?? "world";
+    this.intentionalStop = true;
+    this.stopBackgroundLoops();
 
-    // 1. Stop server and wait for clean process exit
     await this.runner.stop();
+    await this.stateStore.patch({ activePid: null });
 
-    // 2. Zip all world folders (excluding session.lock)
     await fsp.mkdir(this.options.tempDir, { recursive: true });
     const zipPath = path.join(
       this.options.tempDir,
@@ -280,11 +380,7 @@ export class HostSessionManager {
 
     try {
       const bundle = await zipWorldBundle(this.options.serverDir, zipPath, levelName);
-
-      // 3. Get short-lived Drive upload token bound to our active epoch
       const upToken = await this.options.coordinator.getDriveToken("upload", epoch);
-
-      // 4. Resumable upload to Google Drive
       const uploaded = await resumableUpload({
         zipPath: bundle.zipPath,
         fileName: `sharedcraft-v${this.baseVersion + 1}-${Date.now()}.zip`,
@@ -296,7 +392,6 @@ export class HostSessionManager {
         fetchImpl: this.options.fetchImpl,
       });
 
-      // 5. Commit new version to coordinator
       const committed = await this.options.coordinator.commit({
         epoch,
         parent: this.baseVersion,
@@ -306,9 +401,14 @@ export class HostSessionManager {
       });
 
       this.baseVersion = committed.version;
+      await this.stateStore.patch({
+        baseVersion: this.baseVersion,
+        unsyncedChanges: false,
+        activePid: null,
+        activeEpoch: null,
+      });
 
-      // 6. Release host lock
-      await this.options.coordinator.release(epoch);
+      await this.options.coordinator.release(epoch, reason);
       this.activeEpoch = null;
 
       return {
@@ -316,9 +416,115 @@ export class HostSessionManager {
         fileId: uploaded.fileId,
         sha256: uploaded.sha256,
         size: uploaded.size,
+        reason,
       };
     } finally {
       await fsp.rm(zipPath, { force: true }).catch(() => {});
     }
+  }
+
+  private async resolveLaunchSpec(): Promise<{ command: string; args: string[] }> {
+    if (this.options.spawnCommandOverride) {
+      return this.options.spawnCommandOverride;
+    }
+    const adapter = this.options.adapter ?? new VanillaServerAdapter();
+    const prepared = await adapter.prepareServer({
+      serverDir: this.options.serverDir,
+      cacheDir: this.options.cacheDir,
+      mcVersion: this.options.mcVersion,
+      fetchImpl: this.options.fetchImpl,
+    });
+    const java = await ensureJavaRuntime({
+      requiredMajorVersion: prepared.javaMajorVersion,
+      runtimesDir: this.options.runtimesDir,
+      fetchImpl: this.options.fetchImpl,
+    });
+    const minMb = this.options.memoryMinMb ?? 1024;
+    const maxMb = this.options.memoryMaxMb ?? 2048;
+    return {
+      command: java.javaBin,
+      args: [`-Xms${minMb}M`, `-Xmx${maxMb}M`, ...prepared.launchArgs],
+    };
+  }
+
+  private startBackgroundLoops(): void {
+    this.stopBackgroundLoops();
+
+    if (this.options.coordinator.heartbeat && this.activeEpoch !== null) {
+      const sendHb = this.options.coordinator.heartbeat.bind(this.options.coordinator);
+      this.heartbeatMonitor = new HeartbeatMonitor({
+        epoch: this.activeEpoch,
+        sendHeartbeat: sendHb,
+        intervalMs: this.options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS,
+        failStopMs: this.options.heartbeatFailStopMs ?? HEARTBEAT_FAIL_STOP_MS,
+        now: this.options.now,
+        onLockLost: async (reason, detail) => {
+          // Stop the server cleanly BEFORE lock expires and keep all changes locally!
+          this.intentionalStop = true;
+          this.stopBackgroundLoops();
+          await this.runner.stop();
+          this.activeEpoch = null;
+          await this.stateStore.patch({
+            activePid: null,
+            activeEpoch: null,
+            unsyncedChanges: true,
+          });
+          this.options.onLockLost?.(reason, detail);
+        },
+      });
+      this.heartbeatMonitor.start();
+    }
+
+    const intervalSec = this.options.checkpointIntervalSec ?? DEFAULT_CHECKPOINT_INTERVAL_SEC;
+    if (intervalSec > 0) {
+      this.checkpointTimer = setInterval(() => {
+        if (!this.checkpointInFlight && this.activeEpoch !== null && this.runner.getState() === "running") {
+          void this.runCheckpointNow().catch(() => {
+            // Transient checkpoint failure is non-fatal; local changes remain tracked
+          });
+        }
+      }, intervalSec * 1000);
+      this.checkpointTimer.unref?.();
+    }
+  }
+
+  private stopBackgroundLoops(): void {
+    if (this.heartbeatMonitor) {
+      this.heartbeatMonitor.stop();
+      this.heartbeatMonitor = null;
+    }
+    if (this.checkpointTimer) {
+      clearInterval(this.checkpointTimer);
+      this.checkpointTimer = null;
+    }
+  }
+
+  private async handleUnexpectedCrash(): Promise<void> {
+    const maxRestarts = this.options.maxCrashRestarts ?? 3;
+    this.crashAttempts++;
+    await this.stateStore.patch({ activePid: null, unsyncedChanges: true });
+
+    if (this.crashAttempts <= maxRestarts && this.launchSpec && this.activeEpoch !== null) {
+      try {
+        await this.runner.start({
+          command: this.launchSpec.command,
+          args: this.launchSpec.args,
+          cwd: this.options.serverDir,
+        });
+        await this.stateStore.patch({ activePid: this.runner.getPid(), unsyncedChanges: true });
+        this.options.onServerRestarted?.(this.crashAttempts);
+        return;
+      } catch {
+        // Fall through to retry or hit crash limit
+        if (this.crashAttempts < maxRestarts) {
+          void this.handleUnexpectedCrash();
+          return;
+        }
+      }
+    }
+
+    // Reached 3-attempt restart limit -> keep local files intact and notify
+    this.stopBackgroundLoops();
+    this.options.onCrashLimitReached?.(this.crashAttempts);
   }
 }

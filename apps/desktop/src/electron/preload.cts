@@ -8,7 +8,8 @@ contextBridge.exposeInMainWorld("sharedcraft", {
   acceptEula: (accepted: boolean) => ipcRenderer.invoke("sharedcraft:accept-eula", accepted),
   openExternalLink: (url: string) => ipcRenderer.invoke("sharedcraft:open-external", url),
   startSession: () => ipcRenderer.invoke("sharedcraft:start-session"),
-  stopSession: () => ipcRenderer.invoke("sharedcraft:stop-session"),
+  stopSession: (reason: "handover" | "end_session" = "end_session") =>
+    ipcRenderer.invoke("sharedcraft:stop-session", reason),
   onLog: (callback: (event: unknown) => void) => {
     ipcRenderer.on("sharedcraft:log", (_ev, data) => callback(data));
   },

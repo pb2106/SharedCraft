@@ -119,9 +119,10 @@
           <a id="eulaLink" href="#">Mojang Minecraft EULA (aka.ms/MinecraftEULA)</a>
         </span>
       </label>
-      <div style="margin-top: 0.9rem; display: flex; gap: 0.75rem; align-items: center">
+      <div style="margin-top: 0.9rem; display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap">
         <button id="startBtn" class="btn-primary" disabled>Start / Join Session</button>
-        <button id="stopBtn" class="btn-danger" disabled>Stop &amp; Sync</button>
+        <button id="handoverBtn" class="btn-secondary" disabled>Hand Over</button>
+        <button id="endBtn" class="btn-danger" disabled>End Session for Everyone</button>
         <span id="statusText" style="color: #9ba6b2; font-size: 0.9rem">Idle — connect Minecraft to <code>127.0.0.1:25570</code> once active</span>
       </div>
     </div>

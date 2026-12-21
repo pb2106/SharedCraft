@@ -2,11 +2,17 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, ipcMain, shell } from "electron";
-import { DEFAULT_FORWARDER_PORT, DEFAULT_GATE_PORT } from "@sharedcraft/shared";
+import { app, BrowserWindow, ipcMain, powerSaveBlocker, shell } from "electron";
+import {
+  DEFAULT_FORWARDER_PORT,
+  DEFAULT_GATE_PORT,
+  type ReleaseReason,
+} from "@sharedcraft/shared";
 import { LocalForwarderServer } from "../network/forwarder";
 import { HostGateServer } from "../network/gate";
 import { getPlayitSetupGuide } from "../network/playit";
+import { TakeoverWatcher } from "../network/takeover";
+import { LocalStateStore, reapOrphanedServer } from "../server/local-state";
 import { createHttpCoordinatorClient, HostSessionManager } from "../server/session";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -16,6 +22,7 @@ interface DesktopUserConfig {
   memberToken: string;
   hostAddress: string;
   mcVersion: string;
+  canHost: boolean;
   eulaAccepted: boolean;
   eulaAcceptedAt?: string;
 }
@@ -25,6 +32,7 @@ const DEFAULT_CONFIG: DesktopUserConfig = {
   memberToken: "",
   hostAddress: "",
   mcVersion: "1.21.4",
+  canHost: true,
   eulaAccepted: false,
 };
 
@@ -32,9 +40,20 @@ let mainWindow: BrowserWindow | null = null;
 let activeSession: HostSessionManager | null = null;
 let activeGate: HostGateServer | null = null;
 let activeForwarder: LocalForwarderServer | null = null;
+let activeTakeoverWatcher: TakeoverWatcher | null = null;
+let sleepBlockerId: number | null = null;
+let shuttingDown = false;
+
+function getDataRoot(): string {
+  return path.join(app.getPath("userData"), "data");
+}
 
 function getConfigPath(): string {
   return path.join(app.getPath("userData"), "config.json");
+}
+
+function getStateStore(): LocalStateStore {
+  return new LocalStateStore(path.join(getDataRoot(), "local-state.json"));
 }
 
 async function loadConfig(): Promise<DesktopUserConfig> {
@@ -61,7 +80,26 @@ function sendLog(line: string): void {
   mainWindow?.webContents.send("sharedcraft:log", { stream: "stdout", type: "log", line });
 }
 
+function startSleepPrevention(): void {
+  if (sleepBlockerId === null) {
+    sleepBlockerId = powerSaveBlocker.start("prevent-app-suspension");
+  }
+}
+
+function stopSleepPrevention(): void {
+  if (sleepBlockerId !== null) {
+    if (powerSaveBlocker.isStarted(sleepBlockerId)) {
+      powerSaveBlocker.stop(sleepBlockerId);
+    }
+    sleepBlockerId = null;
+  }
+}
+
 async function stopNetworking(): Promise<void> {
+  if (activeTakeoverWatcher) {
+    activeTakeoverWatcher.stop();
+    activeTakeoverWatcher = null;
+  }
   if (activeForwarder) {
     await activeForwarder.stop().catch(() => {});
     activeForwarder = null;
@@ -72,11 +110,161 @@ async function stopNetworking(): Promise<void> {
   }
 }
 
+async function startSessionFlow(): Promise<unknown> {
+  const cfg = await loadConfig();
+  if (!cfg.eulaAccepted) {
+    throw new Error("You must accept the Mojang Minecraft EULA before starting.");
+  }
+  if (!cfg.coordinatorUrl || !cfg.memberToken) {
+    throw new Error("Configure Coordinator URL and Member Token first.");
+  }
+  if (activeSession || activeForwarder) {
+    throw new Error("A session is already active.");
+  }
+
+  const dataRoot = getDataRoot();
+  const coordinator = createHttpCoordinatorClient({
+    baseUrl: cfg.coordinatorUrl,
+    token: cfg.memberToken,
+  });
+
+  const session = new HostSessionManager({
+    coordinator,
+    mcVersion: cfg.mcVersion || "1.21.4",
+    hostAddress: cfg.hostAddress || `127.0.0.1:${DEFAULT_GATE_PORT}`,
+    eulaAccepted: cfg.eulaAccepted,
+    serverDir: path.join(dataRoot, "server"),
+    cacheDir: path.join(dataRoot, "cache"),
+    runtimesDir: path.join(dataRoot, "runtimes"),
+    backupsDir: path.join(dataRoot, "backups"),
+    tempDir: path.join(dataRoot, "tmp"),
+    stateFilePath: path.join(dataRoot, "local-state.json"),
+    onLog: (ev) => mainWindow?.webContents.send("sharedcraft:log", ev),
+    onProgress: (stage, progress) =>
+      mainWindow?.webContents.send("sharedcraft:progress", { stage, progress }),
+    onLockLost: async (reason, detail) => {
+      sendLog(`[Heartbeat] Lock lost (${reason}): ${detail}. Server stopped; changes kept locally.`);
+      stopSleepPrevention();
+      if (activeGate) {
+        await activeGate.stop().catch(() => {});
+        activeGate = null;
+      }
+      activeSession = null;
+    },
+    onCheckpoint: (res) =>
+      sendLog(`[Checkpoint] Synced v${res.committedVersion} (${res.size} bytes)`),
+    onServerRestarted: (attempt) =>
+      sendLog(`[Recovery] Server crashed; restarted from local files (attempt ${attempt}/3)`),
+    onCrashLimitReached: (attempts) =>
+      sendLog(`[Recovery] Server crashed ${attempts} times; auto-restart paused. Local files preserved.`),
+    onRecovery: (outcome) => {
+      if (outcome.action === "uploaded") {
+        sendLog(`[Recovery] Uploaded local unsynced changes as v${outcome.committedVersion}`);
+      } else if (outcome.action === "backed_up_conflict") {
+        sendLog(`[Recovery] Newer world found on Drive; local changes backed up to ${outcome.backupPath}`);
+      }
+    },
+  });
+
+  try {
+    const res = await session.startSession();
+    const isHost = res.role === "host";
+
+    if (isHost) {
+      activeSession = session;
+      startSleepPrevention();
+
+      activeGate = new HostGateServer({
+        listenPort: DEFAULT_GATE_PORT,
+        getActiveEpoch: () => session.getActiveEpoch(),
+        redeemTicket: (ticket, epoch) => coordinator.redeemTicket(ticket, epoch),
+        onAccept: ({ minecraftName, nextState }) =>
+          sendLog(`[Gate] Accepted ${minecraftName} (state=${nextState})`),
+        onReject: (reason) => sendLog(`[Gate] Rejected connection: ${reason}`),
+      });
+      await activeGate.start();
+      sendLog(`[Gate] Listening on :${DEFAULT_GATE_PORT}`);
+    }
+
+    if (isHost || res.lock) {
+      activeForwarder = new LocalForwarderServer({
+        listenPort: DEFAULT_FORWARDER_PORT,
+        localGatePort: DEFAULT_GATE_PORT,
+        isLocalHost: () => activeSession !== null,
+        issueTicket: () => coordinator.issueTicket(),
+        onError: (err) => sendLog(`[Forwarder] ${err.message}`),
+      });
+      await activeForwarder.start();
+      sendLog(`[Forwarder] Connect Minecraft to 127.0.0.1:${DEFAULT_FORWARDER_PORT}`);
+    }
+
+    if (!isHost && activeForwarder) {
+      activeTakeoverWatcher = new TakeoverWatcher({
+        canHost: cfg.canHost,
+        getStatus: () => coordinator.status(),
+        forwarder: activeForwarder,
+        onHostChanged: (newLock) =>
+          sendLog(`[Takeover] New host: ${newLock.hostName} (epoch ${newLock.epoch}). Reconnect Minecraft to 127.0.0.1:${DEFAULT_FORWARDER_PORT}.`),
+        onSessionEnded: () => {
+          sendLog("[Session] Host ended the session for everyone.");
+          void stopNetworking();
+        },
+        onAttemptTakeover: async () => {
+          sendLog("[Takeover] Host lock opened — racing to take over...");
+          await stopNetworking();
+          try {
+            const nextRes = (await startSessionFlow()) as { role?: string };
+            return nextRes.role === "host" ? "won" : "lost";
+          } catch (err) {
+            sendLog(`[Takeover] Failed: ${err instanceof Error ? err.message : String(err)}`);
+            return "lost";
+          }
+        },
+        onError: (err) => sendLog(`[Takeover] Status poll error: ${err.message}`),
+      });
+      activeTakeoverWatcher.start(res.lock?.epoch ?? null);
+    }
+
+    return res;
+  } catch (err) {
+    stopSleepPrevention();
+    await stopNetworking();
+    activeSession = null;
+    throw err;
+  }
+}
+
+async function stopSessionFlow(reason: ReleaseReason = "end_session"): Promise<unknown> {
+  stopSleepPrevention();
+  await stopNetworking();
+  if (!activeSession) {
+    return { stoppedGuest: true };
+  }
+  const session = activeSession;
+  try {
+    return await session.stopSession(reason);
+  } finally {
+    activeSession = null;
+  }
+}
+
+async function gracefulShutdown(): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  if (activeSession) {
+    sendLog("[Shutdown] Saving and uploading world before exit...");
+    await stopSessionFlow("handover").catch(() => {});
+  } else {
+    await stopNetworking();
+  }
+  stopSleepPrevention();
+}
+
 function createWindow(): void {
   const iconPath = path.resolve(__dirname, "../../assets/icon.jpg");
   mainWindow = new BrowserWindow({
     width: 880,
-    height: 760,
+    height: 780,
     title: "SharedCraft",
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
@@ -88,6 +276,16 @@ function createWindow(): void {
   });
 
   void mainWindow.loadFile(path.join(__dirname, "renderer", "index.html"));
+
+  mainWindow.on("close", (event) => {
+    if (activeSession && !shuttingDown) {
+      event.preventDefault();
+      void gracefulShutdown().finally(() => {
+        mainWindow?.destroy();
+      });
+    }
+  });
+
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
@@ -103,9 +301,7 @@ function registerIpcHandlers(): void {
     };
   });
 
-  ipcMain.handle("sharedcraft:get-playit-guide", async () => {
-    return getPlayitSetupGuide(process.platform);
-  });
+  ipcMain.handle("sharedcraft:get-playit-guide", async () => getPlayitSetupGuide(process.platform));
 
   ipcMain.handle("sharedcraft:save-config", async (_event, partial: Partial<DesktopUserConfig>) => {
     const clean: Partial<DesktopUserConfig> = {};
@@ -117,6 +313,7 @@ function registerIpcHandlers(): void {
     if (typeof partial.mcVersion === "string" && partial.mcVersion.trim()) {
       clean.mcVersion = partial.mcVersion.trim();
     }
+    if (typeof partial.canHost === "boolean") clean.canHost = partial.canHost;
     const saved = await saveConfig(clean);
     return { ok: true, hasToken: Boolean(saved.memberToken), eulaAccepted: saved.eulaAccepted };
   });
@@ -135,95 +332,16 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle("sharedcraft:start-session", async () => {
-    const cfg = await loadConfig();
-    if (!cfg.eulaAccepted) {
-      throw new Error("You must accept the Mojang Minecraft EULA before starting.");
-    }
-    if (!cfg.coordinatorUrl || !cfg.memberToken) {
-      throw new Error("Configure Coordinator URL and Member Token first.");
-    }
-    if (activeSession || activeForwarder) {
-      throw new Error("A session is already active.");
-    }
-
-    const dataRoot = path.join(app.getPath("userData"), "data");
-    const coordinator = createHttpCoordinatorClient({
-      baseUrl: cfg.coordinatorUrl,
-      token: cfg.memberToken,
-    });
-
-    const session = new HostSessionManager({
-      coordinator,
-      mcVersion: cfg.mcVersion || "1.21.4",
-      hostAddress: cfg.hostAddress || `127.0.0.1:${DEFAULT_GATE_PORT}`,
-      eulaAccepted: cfg.eulaAccepted,
-      serverDir: path.join(dataRoot, "server"),
-      cacheDir: path.join(dataRoot, "cache"),
-      runtimesDir: path.join(dataRoot, "runtimes"),
-      backupsDir: path.join(dataRoot, "backups"),
-      tempDir: path.join(dataRoot, "tmp"),
-      onLog: (ev) => {
-        mainWindow?.webContents.send("sharedcraft:log", ev);
-      },
-      onProgress: (stage, progress) => {
-        mainWindow?.webContents.send("sharedcraft:progress", { stage, progress });
-      },
-    });
-
-    try {
-      const res = await session.startSession();
-      const isHost = res.role === "host";
-
-      if (isHost) {
-        activeSession = session;
-        activeGate = new HostGateServer({
-          listenPort: DEFAULT_GATE_PORT,
-          getActiveEpoch: () => session.getActiveEpoch(),
-          redeemTicket: (ticket, epoch) => coordinator.redeemTicket(ticket, epoch),
-          onAccept: ({ minecraftName, nextState }) =>
-            sendLog(`[Gate] Accepted ${minecraftName} (state=${nextState})`),
-          onReject: (reason) => sendLog(`[Gate] Rejected connection: ${reason}`),
-        });
-        await activeGate.start();
-        sendLog(`[Gate] Listening on :${DEFAULT_GATE_PORT}`);
-      }
-
-      if (isHost || res.lock) {
-        activeForwarder = new LocalForwarderServer({
-          listenPort: DEFAULT_FORWARDER_PORT,
-          localGatePort: DEFAULT_GATE_PORT,
-          isLocalHost: () => activeSession !== null,
-          issueTicket: () => coordinator.issueTicket(),
-          onError: (err) => sendLog(`[Forwarder] ${err.message}`),
-        });
-        await activeForwarder.start();
-        sendLog(`[Forwarder] Connect Minecraft to 127.0.0.1:${DEFAULT_FORWARDER_PORT}`);
-      }
-
-      return res;
-    } catch (err) {
-      await stopNetworking();
-      activeSession = null;
-      throw err;
-    }
-  });
-
-  ipcMain.handle("sharedcraft:stop-session", async () => {
-    await stopNetworking();
-    if (!activeSession) {
-      return { stoppedGuest: true };
-    }
-    const session = activeSession;
-    try {
-      return await session.stopSession();
-    } finally {
-      activeSession = null;
-    }
-  });
+  ipcMain.handle("sharedcraft:start-session", () => startSessionFlow());
+  ipcMain.handle("sharedcraft:stop-session", (_event, reason: ReleaseReason = "end_session") =>
+    stopSessionFlow(reason)
+  );
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  // App-crash recovery: reap any orphaned Minecraft server left behind on previous crash
+  await reapOrphanedServer(getStateStore()).catch(() => {});
+
   registerIpcHandlers();
   createWindow();
 
@@ -232,8 +350,20 @@ app.whenReady().then(() => {
   });
 });
 
+app.on("before-quit", (event) => {
+  if (activeSession && !shuttingDown) {
+    event.preventDefault();
+    void gracefulShutdown().finally(() => app.exit(0));
+  }
+});
+
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.on(signal, () => {
+    void gracefulShutdown().finally(() => process.exit(0));
+  });
+}
+
 app.on("window-all-closed", () => {
-  void stopNetworking();
   if (process.platform !== "darwin") {
     app.quit();
   }

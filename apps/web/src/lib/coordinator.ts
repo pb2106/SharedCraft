@@ -23,6 +23,7 @@ import {
   type MemberRecord,
   type RedeemTicketResponse,
   type ReleaseResponse,
+  type SessionState,
   type StatusResponse,
 } from "@sharedcraft/shared";
 import { authenticateRequest } from "./auth";
@@ -182,14 +183,16 @@ export async function handleStatus(req: Request, deps: CoordinatorDeps = getDefa
   const guard = await guardRequest(req, "status", deps);
   if (!guard.ok) return guard.response;
 
-  const [rawLock, rawLatest] = await Promise.all([
+  const [rawLock, rawLatest, rawSessionState] = await Promise.all([
     deps.redis.get(REDIS_KEYS.LOCK),
     deps.redis.lindex(REDIS_KEYS.HISTORY, 0),
+    deps.redis.get(REDIS_KEYS.SESSION_STATE),
   ]);
 
   const body: StatusResponse = {
     lock: parseJsonValue<Lock>(rawLock),
     latest: parseJsonValue<HistoryEntry>(rawLatest),
+    sessionState: parseJsonValue<SessionState>(rawSessionState),
     serverTime: deps.now().toISOString(),
   };
 
@@ -242,6 +245,15 @@ export async function handleJoin(req: Request, deps: CoordinatorDeps = getDefaul
     [REDIS_KEYS.LOCK, REDIS_KEYS.EPOCH],
     [guard.member.id, guard.member.minecraftName, validated.data.address, deps.lockTtlMs, nowIso]
   );
+
+  if (won === 1) {
+    const activeState: SessionState = {
+      mode: "active",
+      updatedAt: nowIso,
+      lastHostName: guard.member.minecraftName,
+    };
+    await deps.redis.set(REDIS_KEYS.SESSION_STATE, JSON.stringify(activeState));
+  }
 
   const lock = parseJsonValue<Lock>(rawLock);
   const rawLatest = await deps.redis.lindex(REDIS_KEYS.HISTORY, 0);
@@ -327,6 +339,13 @@ export async function handleRelease(req: Request, deps: CoordinatorDeps = getDef
       guard.headers
     );
   }
+
+  const nextState: SessionState = {
+    mode: validated.data.reason === "handover" ? "handover" : "ended",
+    updatedAt: deps.now().toISOString(),
+    lastHostName: guard.member.minecraftName,
+  };
+  await deps.redis.set(REDIS_KEYS.SESSION_STATE, JSON.stringify(nextState));
 
   const body: ReleaseResponse = { ok: true };
   return jsonResponse(body, 200, guard.headers);
