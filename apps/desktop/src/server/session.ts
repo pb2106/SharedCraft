@@ -55,15 +55,23 @@ export function createHttpCoordinatorClient(options: {
   const appVersion = options.appVersion ?? MIN_APP_VERSION;
 
   async function requestJson<T>(method: "GET" | "POST", endpoint: string, body?: unknown): Promise<T> {
-    const res = await fetchImpl(`${baseUrl}${endpoint}`, {
-      method,
-      headers: {
-        authorization: `Bearer ${options.token}`,
-        [APP_VERSION_HEADER]: appVersion,
-        ...(body !== undefined ? { "content-type": "application/json" } : {}),
-      },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    let res: Response;
+    try {
+      res = await fetchImpl(`${baseUrl}${endpoint}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${options.token}`,
+          [APP_VERSION_HEADER]: appVersion,
+          ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `Cannot reach Coordinator at ${baseUrl} (${msg}). Enter your deployed Vercel URL (or start \`pnpm dev:web\` locally) and click Save Settings.`
+      );
+    }
     const data = (await res.json().catch(() => ({}))) as T & { error?: string; code?: string };
     if (!res.ok) {
       throw new Error(data.error ?? `Coordinator request ${endpoint} failed (${res.status})`);

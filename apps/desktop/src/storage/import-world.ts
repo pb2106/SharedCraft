@@ -13,26 +13,40 @@ export interface ValidatedWorldInfo {
   mcVersion: string | null;
   hasSinglePlayerData: boolean;
   dimensions: string[];
-  folderLayout: "vanilla_standard";
+  folderLayout: "vanilla_standard" | "modern_26";
 }
 
 /**
  * Validates a local Minecraft Java single-player save directory:
  * - Must contain a readable GZIP NBT `level.dat` with a `Data` compound
- * - Must contain a `region/` directory
- * - Inspects `Data.Version.Name`, `Data.Player`, and dimension subfolders (`DIM-1`, `DIM1`)
+ * - Supports BOTH classic (`region/`, `playerdata/`) and modern MC 26.x (`dimensions/minecraft/overworld/region/`, `players/data/`) layouts
+ * - Inspects `Data.Version.Name`, `Data.Player`, and dimension subfolders
  */
 export async function validateSinglePlayerWorld(worldDir: string): Promise<ValidatedWorldInfo> {
   const resolved = path.resolve(worldDir);
   const levelDatPath = path.join(resolved, "level.dat");
-  const regionDir = path.join(resolved, "region");
+  const classicRegionDir = path.join(resolved, "region");
+  const modernRegionDir = path.join(resolved, "dimensions", "minecraft", "overworld", "region");
+  const modernDimensionsDir = path.join(resolved, "dimensions");
 
   if (!fs.existsSync(levelDatPath)) {
     throw new Error(`Invalid Minecraft world: missing level.dat in ${resolved}`);
   }
-  if (!fs.existsSync(regionDir) || !fs.statSync(regionDir).isDirectory()) {
-    throw new Error(`Invalid Minecraft world: missing region/ directory in ${resolved}`);
+
+  const hasClassicRegion = fs.existsSync(classicRegionDir) && fs.statSync(classicRegionDir).isDirectory();
+  const hasModernRegion =
+    (fs.existsSync(modernRegionDir) && fs.statSync(modernRegionDir).isDirectory()) ||
+    (fs.existsSync(modernDimensionsDir) && fs.statSync(modernDimensionsDir).isDirectory());
+
+  if (!hasClassicRegion && !hasModernRegion) {
+    throw new Error(
+      `Invalid Minecraft world: missing region/ or dimensions/ directory in ${resolved}`
+    );
   }
+
+  const folderLayout: ValidatedWorldInfo["folderLayout"] = hasModernRegion
+    ? "modern_26"
+    : "vanilla_standard";
 
   const rawLevel = await fsp.readFile(levelDatPath);
   const parsed = parseNbtBuffer(rawLevel);
@@ -52,18 +66,34 @@ export async function validateSinglePlayerWorld(worldDir: string): Promise<Valid
   }
 
   const playerTag = dataComp["Player"];
-  const hasSinglePlayerData = Boolean(playerTag && playerTag.type === TAG_COMPOUND);
+  const modernPlayerDataDir = path.join(resolved, "players", "data");
+  const hasModernPlayerFile =
+    fs.existsSync(modernPlayerDataDir) &&
+    (await fsp.readdir(modernPlayerDataDir)).some((f) => f.endsWith(".dat"));
+  const hasSinglePlayerData = Boolean(
+    (playerTag && playerTag.type === TAG_COMPOUND) || hasModernPlayerFile
+  );
 
   const dimensions = ["overworld"];
-  if (fs.existsSync(path.join(resolved, "DIM-1"))) dimensions.push("nether (DIM-1)");
-  if (fs.existsSync(path.join(resolved, "DIM1"))) dimensions.push("the_end (DIM1)");
+  if (
+    fs.existsSync(path.join(resolved, "DIM-1")) ||
+    fs.existsSync(path.join(resolved, "dimensions", "minecraft", "the_nether"))
+  ) {
+    dimensions.push("nether");
+  }
+  if (
+    fs.existsSync(path.join(resolved, "DIM1")) ||
+    fs.existsSync(path.join(resolved, "dimensions", "minecraft", "the_end"))
+  ) {
+    dimensions.push("the_end");
+  }
 
   return {
     worldDir: resolved,
     mcVersion,
     hasSinglePlayerData,
     dimensions,
-    folderLayout: "vanilla_standard",
+    folderLayout,
   };
 }
 
@@ -83,10 +113,10 @@ async function copyDirExcludingSessionLock(src: string, dest: string): Promise<v
 }
 
 /**
- * Maps a single-player world's `Data.Player` NBT compound from `level.dat` into
- * `<stagedWorldDir>/playerdata/<offlinePlayerUuid(ownerName)>.dat` so the owner keeps
- * their exact inventory, ender chest, position, dimension, XP, and attributes on an offline server.
- * Also maps single-player `advancements/` and `stats/` JSON files if present.
+ * Maps a single-player world's owner inventory/position/advancements/stats to
+ * `offlinePlayerUuid(ownerMinecraftName)` for both:
+ * - Classic layout (<=1.21.x): `playerdata/<uuid>.dat`, `advancements/<uuid>.json`, `stats/<uuid>.json`
+ * - Modern 26.x layout: `players/data/<uuid>.dat`, `players/advancements/<uuid>.json`, `players/stats/<uuid>.json`
  */
 export async function mapSinglePlayerInventoryToOfflineUuid(
   stagedWorldDir: string,
@@ -98,18 +128,37 @@ export async function mapSinglePlayerInventoryToOfflineUuid(
   const dataComp = parsed.value["Data"]?.value as NbtCompound | undefined;
   const playerTag = dataComp?.["Player"];
 
+  const isModernLayout =
+    fs.existsSync(path.join(stagedWorldDir, "players")) ||
+    fs.existsSync(path.join(stagedWorldDir, "dimensions"));
+
+  const playerDataDir = isModernLayout
+    ? path.join(stagedWorldDir, "players", "data")
+    : path.join(stagedWorldDir, "playerdata");
+
   let playerDataFile: string | null = null;
+  const targetPlayerDat = path.join(playerDataDir, `${offlineUuid}.dat`);
 
   if (playerTag && playerTag.type === TAG_COMPOUND) {
-    const playerDataDir = path.join(stagedWorldDir, "playerdata");
     await fsp.mkdir(playerDataDir, { recursive: true });
-    playerDataFile = path.join(playerDataDir, `${offlineUuid}.dat`);
     const playerNbt = writeGzippedNbt("", playerTag.value as NbtCompound);
-    await fsp.writeFile(playerDataFile, playerNbt);
+    await fsp.writeFile(targetPlayerDat, playerNbt);
+    playerDataFile = targetPlayerDat;
+  } else if (fs.existsSync(playerDataDir)) {
+    // In MC 26.x single-player, player data may already live in players/data/<onlineUuid>.dat
+    const datFiles = (await fsp.readdir(playerDataDir)).filter((f) => f.endsWith(".dat"));
+    if (datFiles.length === 1 && !fs.existsSync(targetPlayerDat)) {
+      await fsp.copyFile(path.join(playerDataDir, datFiles[0]!), targetPlayerDat);
+      playerDataFile = targetPlayerDat;
+    }
   }
 
-  // Carry over advancements & stats if single-player folder has a single UUID JSON file
-  for (const sub of ["advancements", "stats"]) {
+  // Carry over advancements & stats if a single UUID JSON file exists
+  const subDirs = isModernLayout
+    ? [path.join("players", "advancements"), path.join("players", "stats")]
+    : ["advancements", "stats"];
+
+  for (const sub of subDirs) {
     const subDir = path.join(stagedWorldDir, sub);
     if (!fs.existsSync(subDir)) continue;
     const jsonFiles = (await fsp.readdir(subDir)).filter((f) => f.endsWith(".json"));

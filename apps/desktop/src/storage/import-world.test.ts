@@ -155,7 +155,7 @@ describe("Phase 6 Single-Player World Import Wizard & Live Whitelist", () => {
     const validated = await validateSinglePlayerWorld(saveDir);
     expect(validated.mcVersion).toBe("1.21.4");
     expect(validated.hasSinglePlayerData).toBe(true);
-    expect(validated.dimensions).toContain("nether (DIM-1)");
+    expect(validated.dimensions).toContain("nether");
 
     let lock: Lock | null = null;
     const history: HistoryEntry[] = [];
@@ -276,5 +276,37 @@ describe("Phase 6 Single-Player World Import Wizard & Live Whitelist", () => {
       0x7f, 0xff, 0xff, 0xff, // absurd length
     ]);
     expect(() => parseNbtBuffer(malicious)).toThrow(/Truncated or malformed NBT/);
+  });
+
+  it("supports modern Minecraft 26.x layout (dimensions/minecraft/overworld/region + players/data)", async () => {
+    const save26 = path.join(tmpRoot, "World26");
+    await fsp.mkdir(path.join(save26, "dimensions", "minecraft", "overworld", "region"), { recursive: true });
+    await fsp.mkdir(path.join(save26, "dimensions", "minecraft", "the_nether", "data"), { recursive: true });
+    await fsp.mkdir(path.join(save26, "players", "data"), { recursive: true });
+    await fsp.mkdir(path.join(save26, "players", "advancements"), { recursive: true });
+
+    const level26: NbtCompound = {
+      Data: {
+        type: TAG_COMPOUND,
+        value: {
+          Version: { type: TAG_COMPOUND, value: { Name: { type: TAG_STRING, value: "26.1" } } },
+        },
+      },
+    };
+    await fsp.writeFile(path.join(save26, "level.dat"), writeGzippedNbt("", level26));
+    await fsp.writeFile(
+      path.join(save26, "players", "data", "4d688f5a-7ac5-46aa-ae9c-25e39aca028e.dat"),
+      Buffer.from("player-26-nbt")
+    );
+    await fsp.writeFile(
+      path.join(save26, "players", "advancements", "4d688f5a-7ac5-46aa-ae9c-25e39aca028e.json"),
+      "{}"
+    );
+
+    const validated = await validateSinglePlayerWorld(save26);
+    expect(validated.folderLayout).toBe("modern_26");
+    expect(validated.mcVersion).toBe("26.1");
+    expect(validated.hasSinglePlayerData).toBe(true);
+    expect(validated.dimensions).toContain("nether");
   });
 });
