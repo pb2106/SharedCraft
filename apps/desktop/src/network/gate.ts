@@ -35,6 +35,7 @@ export interface GateOptions {
 export class HostGateServer {
   private server: net.Server | null = null;
   private pendingCount = 0;
+  private readonly activeSockets = new Set<net.Socket>();
 
   constructor(private readonly options: GateOptions) {}
 
@@ -68,6 +69,10 @@ export class HostGateServer {
   }
 
   async stop(): Promise<void> {
+    for (const sock of this.activeSockets) {
+      sock.destroy();
+    }
+    this.activeSockets.clear();
     const server = this.server;
     this.server = null;
     if (!server) return;
@@ -75,6 +80,8 @@ export class HostGateServer {
   }
 
   private handleConnection(clientSocket: net.Socket): void {
+    this.activeSockets.add(clientSocket);
+    clientSocket.on("close", () => this.activeSockets.delete(clientSocket));
     const maxPending = this.options.maxConcurrentPending ?? 32;
     const maxBufBytes = this.options.maxPreambleBufferBytes ?? 2048;
     const timeoutMs = this.options.preambleTimeoutMs ?? 5000;

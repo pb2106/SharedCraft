@@ -31,48 +31,64 @@ export interface ParsedNbtRoot {
   value: NbtCompound;
 }
 
+const MAX_NBT_DEPTH = 512;
+const MAX_GZIP_OUTPUT_BYTES = 32 * 1024 * 1024; // 32 MiB zip-bomb guard
+
 class NbtReader {
   private offset = 0;
 
   constructor(private readonly buf: Buffer) {}
 
+  private ensureAvailable(bytes: number): void {
+    if (bytes < 0 || this.offset + bytes > this.buf.length) {
+      throw new Error(`Truncated or malformed NBT data (needed ${bytes} bytes at offset ${this.offset})`);
+    }
+  }
+
   readByte(): number {
+    this.ensureAvailable(1);
     const v = this.buf.readInt8(this.offset);
     this.offset += 1;
     return v;
   }
 
   readUInt16(): number {
+    this.ensureAvailable(2);
     const v = this.buf.readUInt16BE(this.offset);
     this.offset += 2;
     return v;
   }
 
   readShort(): number {
+    this.ensureAvailable(2);
     const v = this.buf.readInt16BE(this.offset);
     this.offset += 2;
     return v;
   }
 
   readInt(): number {
+    this.ensureAvailable(4);
     const v = this.buf.readInt32BE(this.offset);
     this.offset += 4;
     return v;
   }
 
   readLong(): bigint {
+    this.ensureAvailable(8);
     const v = this.buf.readBigInt64BE(this.offset);
     this.offset += 8;
     return v;
   }
 
   readFloat(): number {
+    this.ensureAvailable(4);
     const v = this.buf.readFloatBE(this.offset);
     this.offset += 4;
     return v;
   }
 
   readDouble(): number {
+    this.ensureAvailable(8);
     const v = this.buf.readDoubleBE(this.offset);
     this.offset += 8;
     return v;
@@ -80,12 +96,16 @@ class NbtReader {
 
   readString(): string {
     const len = this.readUInt16();
+    this.ensureAvailable(len);
     const s = this.buf.subarray(this.offset, this.offset + len).toString("utf8");
     this.offset += len;
     return s;
   }
 
-  readPayload(type: number): unknown {
+  readPayload(type: number, depth = 0): unknown {
+    if (depth > MAX_NBT_DEPTH) {
+      throw new Error(`NBT nesting depth exceeded limit (${MAX_NBT_DEPTH})`);
+    }
     switch (type) {
       case TAG_BYTE:
         return this.readByte();
@@ -101,6 +121,7 @@ class NbtReader {
         return this.readDouble();
       case TAG_BYTE_ARRAY: {
         const len = this.readInt();
+        this.ensureAvailable(len);
         const arr = Buffer.from(this.buf.subarray(this.offset, this.offset + len));
         this.offset += len;
         return arr;
@@ -110,9 +131,10 @@ class NbtReader {
       case TAG_LIST: {
         const elemType = this.readByte();
         const len = this.readInt();
+        if (len < 0) throw new Error(`Invalid negative NBT list length: ${len}`);
         const items: unknown[] = [];
         for (let i = 0; i < len; i++) {
-          items.push(this.readPayload(elemType));
+          items.push(this.readPayload(elemType, depth + 1));
         }
         return { elemType, items } satisfies NbtList;
       }
@@ -122,18 +144,20 @@ class NbtReader {
           const childType = this.readByte();
           if (childType === TAG_END) break;
           const childName = this.readString();
-          compound[childName] = { type: childType, value: this.readPayload(childType) };
+          compound[childName] = { type: childType, value: this.readPayload(childType, depth + 1) };
         }
         return compound;
       }
       case TAG_INT_ARRAY: {
         const len = this.readInt();
+        this.ensureAvailable(len * 4);
         const arr: number[] = [];
         for (let i = 0; i < len; i++) arr.push(this.readInt());
         return arr;
       }
       case TAG_LONG_ARRAY: {
         const len = this.readInt();
+        this.ensureAvailable(len * 8);
         const arr: bigint[] = [];
         for (let i = 0; i < len; i++) arr.push(this.readLong());
         return arr;
@@ -270,7 +294,9 @@ export function isGzipped(buf: Buffer): boolean {
 }
 
 export function parseNbtBuffer(raw: Buffer): ParsedNbtRoot {
-  const uncompressed = isGzipped(raw) ? zlib.gunzipSync(raw) : raw;
+  const uncompressed = isGzipped(raw)
+    ? zlib.gunzipSync(raw, { maxOutputLength: MAX_GZIP_OUTPUT_BYTES })
+    : raw;
   const reader = new NbtReader(uncompressed);
   const rootType = reader.readByte();
   if (rootType !== TAG_COMPOUND) {

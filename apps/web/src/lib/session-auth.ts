@@ -102,6 +102,22 @@ export async function authenticateWebSession(
   const sessionId = extractSessionCookie(req);
   if (!sessionId) return null;
 
+  // CSRF defense-in-depth: on state-changing requests using cookies, verify Origin matches request origin if present
+  const method = req.method.toUpperCase();
+  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    const origin = req.headers.get("origin");
+    if (origin) {
+      try {
+        const reqOrigin = new URL(req.url).origin;
+        if (origin !== reqOrigin) {
+          return null;
+        }
+      } catch {
+        return null;
+      }
+    }
+  }
+
   const sessionHash = hashToken(sessionId);
   const rawSess = await redis.get(`${REDIS_KEYS.WEB_SESSION_PREFIX}${sessionHash}`);
   const sess = parseJsonValue<StoredWebSession>(rawSess);

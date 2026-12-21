@@ -151,7 +151,11 @@ async function startSessionFlow(): Promise<unknown> {
     backupsDir: path.join(dataRoot, "backups"),
     tempDir: path.join(dataRoot, "tmp"),
     stateFilePath: path.join(dataRoot, "local-state.json"),
-    onLog: (ev) => mainWindow?.webContents.send("sharedcraft:log", ev),
+    onLog: (ev) => {
+      const safeLine = redactSecrets(ev.line);
+      void getSessionLogger().log(`[mc:${ev.stream}] ${safeLine}`).catch(() => {});
+      mainWindow?.webContents.send("sharedcraft:log", { ...ev, line: safeLine });
+    },
     onProgress: (stage, progress) =>
       mainWindow?.webContents.send("sharedcraft:progress", { stage, progress }),
     onLockLost: async (reason, detail) => {
@@ -288,6 +292,12 @@ function createWindow(): void {
   });
 
   void mainWindow.loadFile(path.join(__dirname, "renderer", "index.html"));
+
+  // Electron security hardening: prevent arbitrary navigation or popup windows
+  mainWindow.webContents.on("will-navigate", (event) => {
+    event.preventDefault();
+  });
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 
   mainWindow.on("close", (event) => {
     if (activeSession && !shuttingDown) {

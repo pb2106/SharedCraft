@@ -326,8 +326,11 @@ export async function completeAdminDriveOAuth(
   if (!rawState) {
     throw new Error("Invalid or expired OAuth state parameter");
   }
-  // Consume state immediately so it is strictly single-use
-  await redis.del(stateKey);
+  // Consume state atomically: only the first caller that deletes the key may proceed
+  const deleted = await redis.del(stateKey);
+  if (deleted !== 1) {
+    throw new Error("OAuth state parameter was already consumed");
+  }
 
   const stateObj = parseJsonValue<{ adminId: string; adminName: string }>(rawState);
   const { accessToken, refreshToken } = await provider.exchangeAuthCode(params.code);

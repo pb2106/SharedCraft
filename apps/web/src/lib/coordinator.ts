@@ -380,6 +380,18 @@ export async function handleCommit(req: Request, deps: CoordinatorDeps = getDefa
 
   const { epoch, parent, fileId, sha256, size } = validated.data;
 
+  // Fast pre-check: ensure caller holds the active lock/epoch BEFORE making outbound Drive API calls
+  const rawPreLock = await deps.redis.get(REDIS_KEYS.LOCK);
+  const preLock = parseJsonValue<Lock>(rawPreLock);
+  if (!preLock || preLock.host !== guard.member.id || preLock.epoch !== epoch) {
+    return errorResponse(
+      409,
+      "Lock lost or stale epoch; cannot commit.",
+      { code: "LOCK_LOST" },
+      guard.headers
+    );
+  }
+
   // Invariant: A version is published only after its upload is verified on Google Drive.
   const shouldVerifyDrive = Boolean(deps.driveProvider) && (deps.requireDriveVerification ?? false);
   if (shouldVerifyDrive && deps.driveProvider) {
@@ -582,13 +594,29 @@ export async function handleDriveOAuthCallback(
     if (wantsJson) {
       return jsonResponse(status, 200);
     }
+    const safeFolderId = String(status.folderId ?? "").replace(/[&<>"']/g, (ch) => {
+      switch (ch) {
+        case "&": return "&amp;";
+        case "<": return "&lt;";
+        case ">": return "&gt;";
+        case '"': return "&quot;";
+        default: return "&#39;";
+      }
+    });
     return new Response(
       `<!doctype html><html><body style="font-family:system-ui;background:#0b1116;color:#e6edf3;padding:2rem;">
         <h1>SharedCraft Google Drive Connected</h1>
-        <p>World folder ID: <code>${status.folderId}</code></p>
+        <p>World folder ID: <code>${safeFolderId}</code></p>
         <p>The refresh token is stored securely on the server only. You may close this window.</p>
       </body></html>`,
-      { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }
+      {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "x-content-type-options": "nosniff",
+          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",
+        },
+      }
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : "OAuth callback failed";

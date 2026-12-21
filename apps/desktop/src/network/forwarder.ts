@@ -100,6 +100,8 @@ export class LocalForwarderServer {
     const preamble = encodeTicketPreamble(ticketInfo.ticket);
 
     const upstream = net.createConnection({ host: target.host, port: target.port }, () => {
+      // Clear connect timeout once connected so active Minecraft sessions are not dropped when idle
+      upstream.setTimeout(0);
       // Send single-use ticket BEFORE any Minecraft bytes
       upstream.write(preamble);
       clientSocket.resume();

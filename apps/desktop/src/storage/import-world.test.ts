@@ -267,4 +267,14 @@ describe("Phase 6 Single-Player World Import Wizard & Live Whitelist", () => {
     expect(sentCommands).toEqual(["whitelist reload"]);
     expect(res.entries[0]?.uuid).toBe(offlinePlayerUuid("OwnerSteve"));
   });
+
+  it("rejects malformed or truncated NBT buffers safely without OOM", () => {
+    // TAG_Compound ("") -> TAG_Byte_Array ("bad") claiming length 0x7fffffff in a tiny buffer
+    const malicious = Buffer.from([
+      0x0a, 0x00, 0x00, // root compound ""
+      0x07, 0x00, 0x03, 0x62, 0x61, 0x64, // TAG_Byte_Array "bad"
+      0x7f, 0xff, 0xff, 0xff, // absurd length
+    ]);
+    expect(() => parseNbtBuffer(malicious)).toThrow(/Truncated or malformed NBT/);
+  });
 });

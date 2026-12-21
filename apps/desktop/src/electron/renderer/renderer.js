@@ -16,7 +16,7 @@ const osLabel = document.getElementById("osLabel");
 const playitGuideEl = document.getElementById("playitGuide");
 const playitDownloadLink = document.getElementById("playitDownloadLink");
 
-let running = false;
+let sessionRole = null; // null | "host" | "guest"
 
 function appendLog(text) {
   logsEl.textContent += `${text}\n`;
@@ -24,9 +24,10 @@ function appendLog(text) {
 }
 
 function updateButtons() {
-  startBtn.disabled = running || !eulaCheck.checked;
-  handoverBtn.disabled = !running;
-  endBtn.disabled = !running;
+  startBtn.disabled = sessionRole !== null || !eulaCheck.checked;
+  handoverBtn.disabled = sessionRole !== "host";
+  endBtn.disabled = sessionRole === null;
+  endBtn.textContent = sessionRole === "guest" ? "Disconnect" : "End Session for Everyone";
 }
 
 function renderPlayitGuide(guide) {
@@ -110,15 +111,17 @@ startBtn.addEventListener("click", async () => {
     startBtn.disabled = true;
     const res = await api.startSession();
     if (res.role === "host") {
-      running = true;
+      sessionRole = "host";
       statusText.textContent = `Hosting (epoch ${res.lock.epoch}, base v${res.baseVersion})`;
       appendLog(`[SharedCraft] Hosting started (epoch ${res.lock.epoch}).`);
+    } else if (res.lock) {
+      sessionRole = "guest";
+      statusText.textContent = `Guest — ${res.lock.hostName} is hosting (${res.lock.address})`;
+      appendLog(`[SharedCraft] Joined as guest. Connect Minecraft to 127.0.0.1:25570.`);
     } else {
-      running = false;
-      statusText.textContent = res.lock
-        ? `Guest — ${res.lock.hostName} is hosting (${res.lock.address})`
-        : "Guest — no active host";
-      appendLog(`[SharedCraft] Joined as guest.`);
+      sessionRole = null;
+      statusText.textContent = "Guest — no active host";
+      appendLog(`[SharedCraft] No active host session right now.`);
     }
   } catch (err) {
     statusText.textContent = `Error: ${err.message}`;
@@ -131,13 +134,15 @@ startBtn.addEventListener("click", async () => {
 async function handleStop(reason) {
   try {
     statusText.textContent =
-      reason === "handover"
-        ? "Handing over: stopping server, zipping & uploading..."
-        : "Ending session: stopping server, zipping & uploading...";
+      sessionRole === "guest"
+        ? "Disconnecting..."
+        : reason === "handover"
+          ? "Handing over: stopping server, zipping & uploading..."
+          : "Ending session: stopping server, zipping & uploading...";
     handoverBtn.disabled = true;
     endBtn.disabled = true;
     const res = await api.stopSession(reason);
-    running = false;
+    sessionRole = null;
     if (res && res.committedVersion) {
       statusText.textContent =
         reason === "handover"

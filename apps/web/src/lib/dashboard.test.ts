@@ -249,4 +249,21 @@ describe("Phase 6 Dashboard, RBAC, Settings, Token Rotation & Version Restore", 
     );
     expect(afterLogout.status).toBe(401);
   });
+
+  it("blocks cross-origin CSRF mutations on cookie-authenticated dashboard endpoints", async () => {
+    const adminCookie = await loginAs(adminToken);
+    const csrfAttempt = await handleUpdateSettings(
+      new Request("http://localhost/api/settings", {
+        method: "PUT",
+        headers: {
+          cookie: adminCookie,
+          origin: "https://evil.example.com",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ mcVersion: "1.21.4", whitelist: ["Attacker"] }),
+      }),
+      deps
+    );
+    expect(csrfAttempt.status).toBe(401);
+  });
 });
