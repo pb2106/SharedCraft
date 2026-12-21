@@ -2,7 +2,7 @@
 
 SharedCraft lets a small friend group share a single **Minecraft Java** world where **any permitted member can host** from their own PC—no paid 24/7 server required.
 
-> **Current Status:** **Phase 1 (Coordinator API)** and **Phase 2 (Google Drive Storage)** are complete. Phases 3–7 (Minecraft server runner, playit gate/forwarder, anti-crash/takeover, web dashboard, and modded loaders) will be added phase by phase and documented here as each lands.
+> **Current Status:** **Phase 1 (Coordinator API)**, **Phase 2 (Google Drive Storage)**, and **Phase 3 (Vanilla Server Runner & Electron UI)** are complete. Phases 4–7 (playit gate/forwarder, anti-crash/takeover, web dashboard, and modded loaders) will be added phase by phase and documented here as each lands.
 
 ---
 
@@ -295,11 +295,39 @@ curl -s -X POST "$BASE_URL/api/drive/token" \
 
 ---
 
+### Phase 3: Desktop App & Vanilla Server Runner
+
+#### Running the Desktop App locally
+```bash
+pnpm start:desktop
+```
+
+#### First-time setup in the Desktop UI (per member)
+1. Enter your **Coordinator URL** (e.g. `https://your-project.vercel.app` or `http://localhost:3000`).
+2. Paste your **Member Token** (`sc_...`) and click **Save Settings** (stored locally with `0600` permissions in Electron's `userData/config.json`, never logged or bundled).
+3. Enter your **playit.gg address** (hosts only; automated setup steps arrive in Phase 4) and desired **Minecraft Version** (e.g. `1.21.4`).
+4. Read and check **I have read and accept the Mojang Minecraft EULA (`aka.ms/MinecraftEULA`)**. The **Start Session** button stays disabled until you explicitly accept the EULA.
+
+#### What happens automatically when you click Start / Stop
+- **Start Session**:
+  1. Calls `POST /api/join`. If someone else is already hosting (or `canHost=false`), you join as a **guest**.
+  2. If you win the host lock: pulls the latest world zip from Google Drive to a temp folder, verifies SHA-256, backs up your old local world into `backups/`, and swaps all world folders (`world/`, `DIM-1`, `DIM1`, `playerdata/`, plus `world_nether`/`world_the_end` if present).
+  3. Resolves the Vanilla `server.jar` from Mojang's official `version_manifest_v2.json` and verifies its SHA-1 hash.
+  4. Detects a compatible local Java installation, or automatically downloads & SHA-256-verifies the exact **Adoptium Temurin JRE** required by that Minecraft version for your OS & CPU (`windows/linux/mac`, `x64/arm64`).
+  5. Writes `eula.txt` and enforces `server.properties` invariants (`server-ip=127.0.0.1`, `server-port=25566`, `online-mode=false`, `white-list=true`, `enforce-whitelist=true`).
+  6. Launches the server, streams logs to the UI, and waits for `Done (...)! For help, type "help"`.
+- **Stop & Sync**:
+  1. Sends `stop` via stdin and waits for clean process exit.
+  2. Streams all world folders into a zip (excluding `session.lock` at every nesting depth).
+  3. Requests a short-lived upload token bound to your active lock epoch, performs a resumable upload to Google Drive, commits the new version (`POST /api/commit`), and releases the host lock (`POST /api/release`).
+
+---
+
 ## 6. Roadmap
 
 - [x] **Phase 1**: Monorepo layout & atomic coordinator API
 - [x] **Phase 2**: Google Drive storage (admin OAuth, short-lived tokens, resumable streaming zip sync, SHA-256 verification, backups, 5-version retention)
-- [ ] **Phase 3**: Vanilla Minecraft server runner, Java auto-detection/download, EULA UI, start/stop sync lifecycle
+- [x] **Phase 3**: Vanilla Minecraft server runner, Java auto-detection/download, EULA UI, start/stop sync lifecycle
 - [ ] **Phase 4**: Single-use join tickets, local forwarder (`127.0.0.1:25570`), host gate (`:25565`), offline UUID whitelist, playit.gg setup
 - [ ] **Phase 5**: Heartbeat fail-stop (`90s`), live checkpoints (`save-off`/`save-all flush`/`save-on`), crash recovery, host handover & takeover
 - [ ] **Phase 6**: Admin dashboard, live whitelist & settings, version restore, single-player world import wizard

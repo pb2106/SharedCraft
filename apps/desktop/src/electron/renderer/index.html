@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;"
+    />
+    <title>SharedCraft</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, sans-serif;
+        background: #0b1116;
+        color: #e6edf3;
+        padding: 1.5rem;
+      }
+      .card {
+        background: #131b23;
+        border: 1px solid #24303c;
+        border-radius: 12px;
+        padding: 1rem 1.25rem;
+        margin-bottom: 1rem;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0.75rem;
+        margin-bottom: 0.75rem;
+      }
+      label {
+        display: block;
+        font-size: 0.85rem;
+        color: #9ba6b2;
+        margin-bottom: 0.25rem;
+      }
+      input[type="text"],
+      input[type="password"] {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 0.5rem 0.65rem;
+        border-radius: 6px;
+        border: 1px solid #303d4a;
+        background: #0b1116;
+        color: #e6edf3;
+      }
+      button {
+        padding: 0.55rem 1.1rem;
+        border-radius: 8px;
+        border: none;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .btn-primary {
+        background: #22c55e;
+        color: #052e16;
+      }
+      .btn-danger {
+        background: #ef4444;
+        color: #fff;
+      }
+      .btn-secondary {
+        background: #24303c;
+        color: #e6edf3;
+      }
+      #logs {
+        background: #05080b;
+        border: 1px solid #1f2a35;
+        border-radius: 8px;
+        padding: 0.75rem;
+        height: 220px;
+        overflow-y: auto;
+        font-family: ui-monospace, monospace;
+        font-size: 0.8rem;
+        white-space: pre-wrap;
+      }
+      a {
+        color: #4ade80;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <h1 style="margin-top: 0">SharedCraft Desktop</h1>
+
+    <div class="card">
+      <div class="row">
+        <div>
+          <label for="coordinatorUrl">Coordinator URL</label>
+          <input id="coordinatorUrl" type="text" placeholder="https://your-app.vercel.app" />
+        </div>
+        <div>
+          <label for="memberToken">Member Token (saved locally)</label>
+          <input id="memberToken" type="password" placeholder="sc_..." />
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label for="hostAddress">Your playit.gg Address</label>
+          <input id="hostAddress" type="text" placeholder="example.gl.joinmc.link" />
+        </div>
+        <div>
+          <label for="mcVersion">Minecraft Version</label>
+          <input id="mcVersion" type="text" placeholder="1.21.4" />
+        </div>
+      </div>
+      <button id="saveBtn" class="btn-secondary">Save Settings</button>
+    </div>
+
+    <div class="card">
+      <label style="display: flex; align-items: center; gap: 0.5rem; color: #e6edf3; font-size: 0.95rem">
+        <input id="eulaCheck" type="checkbox" />
+        <span>
+          I have read and accept the
+          <a id="eulaLink" href="#">Mojang Minecraft EULA (aka.ms/MinecraftEULA)</a>
+        </span>
+      </label>
+      <div style="margin-top: 0.9rem; display: flex; gap: 0.75rem; align-items: center">
+        <button id="startBtn" class="btn-primary" disabled>Start Session</button>
+        <button id="stopBtn" class="btn-danger" disabled>Stop &amp; Sync</button>
+        <span id="statusText" style="color: #9ba6b2; font-size: 0.9rem">Idle</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <label>Server &amp; Sync Logs</label>
+      <div id="logs"></div>
+    </div>
+
+    <script src="./renderer.js"></script>
+  </body>
+</html>
