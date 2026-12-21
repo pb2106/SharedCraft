@@ -14,6 +14,7 @@ import { getPlayitSetupGuide } from "../network/playit";
 import { TakeoverWatcher } from "../network/takeover";
 import { LocalStateStore, reapOrphanedServer } from "../server/local-state";
 import { createHttpCoordinatorClient, HostSessionManager } from "../server/session";
+import { redactSecrets, SessionLogger } from "../server/session-logger";
 import { importSinglePlayerWorld } from "../storage/import-world";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -44,9 +45,17 @@ let activeForwarder: LocalForwarderServer | null = null;
 let activeTakeoverWatcher: TakeoverWatcher | null = null;
 let sleepBlockerId: number | null = null;
 let shuttingDown = false;
+let sessionLogger: SessionLogger | null = null;
 
 function getDataRoot(): string {
   return path.join(app.getPath("userData"), "data");
+}
+
+function getSessionLogger(): SessionLogger {
+  if (!sessionLogger) {
+    sessionLogger = new SessionLogger(path.join(getDataRoot(), "logs"), "desktop");
+  }
+  return sessionLogger;
 }
 
 function getConfigPath(): string {
@@ -78,7 +87,9 @@ async function saveConfig(partial: Partial<DesktopUserConfig>): Promise<DesktopU
 }
 
 function sendLog(line: string): void {
-  mainWindow?.webContents.send("sharedcraft:log", { stream: "stdout", type: "log", line });
+  const safeLine = redactSecrets(line);
+  void getSessionLogger().log(safeLine).catch(() => {});
+  mainWindow?.webContents.send("sharedcraft:log", { stream: "stdout", type: "log", line: safeLine });
 }
 
 function startSleepPrevention(): void {
@@ -370,6 +381,19 @@ function registerIpcHandlers(): void {
     });
     sendLog(`[Import] Imported single-player world as v${res.committedVersion} (offline UUID ${res.offlineUuid}).`);
     return { canceled: false, ...res };
+  });
+
+  ipcMain.handle("sharedcraft:export-logs", async () => {
+    const picked = await dialog.showSaveDialog({
+      title: "Export Redacted SharedCraft Session Log",
+      defaultPath: `sharedcraft-session-${new Date().toISOString().slice(0, 10)}.log`,
+      filters: [{ name: "Log Files", extensions: ["log", "txt"] }],
+    });
+    if (picked.canceled || !picked.filePath) {
+      return { canceled: true };
+    }
+    const exportedPath = await getSessionLogger().exportTo(picked.filePath);
+    return { canceled: false, exportedPath };
   });
 }
 

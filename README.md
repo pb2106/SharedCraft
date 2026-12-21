@@ -2,7 +2,7 @@
 
 SharedCraft lets a small friend group share a single **Minecraft Java** world where **any permitted member can host** from their own PC—no paid 24/7 server required.
 
-> **Current Status:** **Phases 1–6** are complete (Coordinator API, Google Drive Storage, Vanilla Server Runner, Gate/Forwarder/playit, Heartbeat/Anti-Crash/Takeover, and Web Dashboard/Import/Rollback). **Phase 7** (Fabric, Paper, Forge, mod sync, CI installers, and log redaction/export) is next.
+> **Current Status:** **All 7 phases are complete!** SharedCraft supports Vanilla, Fabric, Paper, and Forge worlds with atomic Redis locking, Google Drive streaming sync, playit.gg gated forwarding, 90s heartbeat fail-stop, live checkpoints, crash/takeover recovery, web admin dashboard, single-player import, and cross-OS Electron CI builds.
 
 ---
 
@@ -403,7 +403,88 @@ Point your playit.gg Minecraft Java TCP tunnel to **local port `25565`** (Shared
 
 ---
 
-## 6. Roadmap
+### Phase 7: Fabric, Paper, Forge, Mod Sync, Redacted Logs & Cross-OS Releases
+
+#### Supported Server Loaders
+Switch between loaders from the Web Dashboard (**Settings -> Server Type**):
+- **Vanilla**: Mojang `version_manifest_v2.json` with SHA-1 verification.
+- **Fabric**: Fabric Meta API v2 (`meta.fabricmc.net/v2`) direct server launcher jar.
+- **Paper**: PaperMC Fill API v3 (`fill.papermc.io/v3`) with custom `User-Agent` and SHA-256 verification (automatically syncs `world`, `world_nether`, and `world_the_end`).
+- **Forge**: `promotions_slim.json` + Maven installer `.sha1` verification + headless `--installServer` (launched via `@libraries/.../unix_args.txt` or `win_args.txt`, safe for paths with spaces).
+
+#### Mod / Plugin Sync & Version Safety
+- **Mod & Plugin Hash Sync**: Mods (`Fabric`/`Forge` -> `mods/`) and plugins (`Paper` -> `plugins/`) listed in Dashboard Settings are downloaded, verified by SHA-256, and stale `.jar` files are removed automatically.
+- **Downgrade Protection & Pre-Upgrade Backup**: Opening a world with an older Minecraft version than `level.dat` is blocked (`WORLD_DOWNGRADE_BLOCKED`). Upgrading to a newer Minecraft version automatically creates a full local backup in `backups/pre-upgrade-...` first.
+- **Per-Session Redacted Logs**: Every session writes to `data/logs/desktop-<timestamp>.log` (`0600` permissions) with all SharedCraft tokens, join tickets, Google OAuth tokens, and Bearer headers automatically scrubbed. Click **Export Logs** in the Desktop UI to share logs safely for debugging.
+
+---
+
+## 6. Quick Setup Guide for Friends (Non-Admin Players)
+
+1. Download the SharedCraft installer for your OS from **GitHub Releases / Actions** (see unsigned-app warnings below).
+2. Ask your group admin for:
+   - The **Coordinator URL** (e.g. `https://your-project.vercel.app`)
+   - Your personal **Member Token** (`sc_...`)
+3. Open SharedCraft Desktop -> paste the **Coordinator URL** and **Member Token** -> click **Save Settings**.
+4. *(Only if your admin gave you `canHost: true`)*: Follow the built-in **playit.gg Host Tunnel Setup** card inside the app, point your playit tunnel to **`127.0.0.1:25565`**, and save your `*.gl.joinmc.link` address.
+5. Check the **Mojang EULA** checkbox and click **Start / Join Session**.
+6. Open Minecraft Java Edition -> **Multiplayer** -> **Add Server** -> **`127.0.0.1:25570`**. Make sure your offline Minecraft username matches the exact (case-sensitive) name your admin registered!
+
+---
+
+## 7. Building Installers & Unsigned-App Warnings
+
+### Automated CI Builds (GitHub Actions)
+Push a tag like `v0.1.0` (or trigger **Build & Release Desktop Installers** manually in GitHub Actions) to build:
+- **Windows**: NSIS installer (`.exe`, x64)
+- **Linux**: `.AppImage` and `.deb` (x64)
+- **macOS**: `.dmg` for **both** Intel (`x64`) and Apple Silicon (`arm64`)
+
+Or package locally for your current OS:
+```bash
+pnpm --filter @sharedcraft/desktop package
+```
+
+### Unsigned-App Warnings (Expected for Community Builds)
+Because SharedCraft does not ship with paid Apple Developer or Microsoft Authenticode code-signing certificates by default, Windows and macOS will show a warning on first launch:
+- **Windows (Microsoft Defender SmartScreen)**:
+  - Click **More info** -> **Run anyway**.
+- **macOS (Gatekeeper — "Apple could not verify..." or "App is damaged")**:
+  - Open **System Settings -> Privacy & Security**, scroll down, and click **Open Anyway**, **OR** remove the quarantine attribute in Terminal:
+    ```bash
+    xattr -cr /Applications/SharedCraft.app
+    ```
+
+---
+
+## 8. Troubleshooting & Restoring a Backup
+
+### Restoring a Previous Version (Web Dashboard)
+1. Ensure no friend is currently hosting (status shows **Unlocked**).
+2. Sign into the Web Dashboard as **Admin**.
+3. Under **Version History**, click **Restore as new** on the version you want. It publishes as `latest + 1` so every PC pulls it automatically next time anyone starts.
+
+### Restoring a Local Backup Manually (e.g. after a late-return conflict or pre-upgrade backup)
+Local backups are stored inside Electron's user data folder:
+- **Linux**: `~/.config/SharedCraft/data/backups/`
+- **macOS**: `~/Library/Application Support/SharedCraft/data/backups/`
+- **Windows**: `%APPDATA%\SharedCraft\data\backups\`
+
+To restore a local backup folder:
+1. Ensure no session is running.
+2. Replace `data/server/world` (and `world_nether`/`world_the_end` if Paper) with the contents of your chosen backup folder.
+3. Or use the Desktop **Import Single-Player World** wizard if initializing a fresh coordinator history.
+
+### Common Issues
+- **`HTTP 426 APP_VERSION_OUTDATED`**: Your desktop app is older than `MIN_APP_VERSION`. Download the latest installer from your admin.
+- **Can't connect to `127.0.0.1:25570`**: Check that SharedCraft Desktop shows an active session and that your Minecraft username matches your registered member name **exactly (case-sensitive)**.
+- **Direct connection to playit.gg address fails**: That's by design! Direct connections bypass the single-use ticket gate and are immediately dropped. Always connect via `127.0.0.1:25570`.
+- **Google Drive token expired after 7 days**: In Google Cloud Console, switch your OAuth consent screen Publishing status from **Testing** to **In production**, then re-run `POST /api/drive/oauth/start`.
+- **Need to share logs**: Click **Export Logs** in the Desktop app—all secrets and tokens are automatically redacted.
+
+---
+
+## 9. Roadmap
 
 - [x] **Phase 1**: Monorepo layout & atomic coordinator API
 - [x] **Phase 2**: Google Drive storage (admin OAuth, short-lived tokens, resumable streaming zip sync, SHA-256 verification, backups, 5-version retention)
@@ -411,4 +492,4 @@ Point your playit.gg Minecraft Java TCP tunnel to **local port `25565`** (Shared
 - [x] **Phase 4**: Single-use join tickets, local forwarder (`127.0.0.1:25570`), host gate (`:25565`), offline UUID whitelist, playit.gg setup
 - [x] **Phase 5**: Heartbeat fail-stop (`90s`), live checkpoints (`save-off`/`save-all flush`/`save-on`), crash recovery, host handover & takeover
 - [x] **Phase 6**: Admin dashboard, live whitelist & settings, version restore, single-player world import wizard
-- [ ] **Phase 7**: Fabric, Paper & Forge support, mod/plugin sync, cross-OS CI installers (Windows, Linux, macOS Intel & Apple Silicon), log redaction & export
+- [x] **Phase 7**: Fabric, Paper & Forge support, mod/plugin sync, cross-OS CI installers (Windows, Linux, macOS Intel & Apple Silicon), log redaction & export

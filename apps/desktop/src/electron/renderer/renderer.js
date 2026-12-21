@@ -179,6 +179,18 @@ importBtn.addEventListener("click", async () => {
   }
 });
 
+const exportLogsBtn = document.getElementById("exportLogsBtn");
+exportLogsBtn.addEventListener("click", async () => {
+  try {
+    const res = await api.exportLogs();
+    if (res && !res.canceled) {
+      appendLog(`[Logs] Exported redacted session log to ${res.exportedPath}`);
+    }
+  } catch (err) {
+    appendLog(`[Logs Error] ${err.message}`);
+  }
+});
+
 api.onLog((ev) => appendLog(`[${ev.stream}] ${ev.line}`));
 api.onProgress(({ stage, progress }) => {
   statusText.textContent = `${stage}: ${progress.percent}%`;

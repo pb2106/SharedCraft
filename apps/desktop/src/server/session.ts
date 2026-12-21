@@ -31,6 +31,7 @@ import { recoverUnsyncedChanges, type RecoveryOutcome } from "./recovery";
 import { MinecraftServerRunner, type ParsedLogEvent } from "./runner";
 import type { ServerTypeAdapter } from "./types";
 import { VanillaServerAdapter } from "./vanilla";
+import { guardWorldVersionTransition } from "./version-guard";
 
 export interface CoordinatorClient {
   status?: () => Promise<StatusResponse>;
@@ -280,6 +281,14 @@ export class HostSessionManager {
           await fsp.rm(tempZip, { force: true }).catch(() => {});
         }
       }
+
+      // 3b. Block accidental world downgrades and back up before version upgrades
+      await guardWorldVersionTransition({
+        serverDir: this.options.serverDir,
+        levelName,
+        targetMcVersion: this.options.mcVersion,
+        backupsDir: this.options.backupsDir,
+      });
 
       // 4. Write EULA & enforced server.properties
       await writeEulaFile(this.options.serverDir, this.options.eulaAccepted);

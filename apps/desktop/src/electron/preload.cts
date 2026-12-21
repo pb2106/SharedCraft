@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld("sharedcraft", {
     ipcRenderer.invoke("sharedcraft:stop-session", reason),
   importWorld: (ownerMinecraftName: string) =>
     ipcRenderer.invoke("sharedcraft:import-world", ownerMinecraftName),
+  exportLogs: () => ipcRenderer.invoke("sharedcraft:export-logs"),
   onLog: (callback: (event: unknown) => void) => {
     ipcRenderer.on("sharedcraft:log", (_ev, data) => callback(data));
   },

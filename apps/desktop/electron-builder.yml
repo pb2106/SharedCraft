@@ -1,0 +1,36 @@
+appId: com.sharedcraft.desktop
+productName: SharedCraft
+directories:
+  output: release
+files:
+  - dist/**/*
+  - assets/**/*
+  - package.json
+win:
+  icon: assets/icon.jpg
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+linux:
+  icon: assets/icon.jpg
+  category: Game
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+mac:
+  icon: assets/icon.jpg
+  category: public.app-category.games
+  identity: null
+  target:
+    - target: dmg
+      arch:
+        - x64
+        - arm64
