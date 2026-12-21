@@ -491,7 +491,48 @@ To restore a local backup folder:
 
 ---
 
-## 9. Roadmap
+## 9. Frequently Asked Questions (FAQ)
+
+### How do I get my first Admin token?
+You have two options (tokens are never committed to the repo):
+1. **CLI seeder (easiest locally)**: Add `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` to `apps/web/.env.local`, then run:
+   ```bash
+   pnpm seed:admin YourMinecraftName
+   ```
+   It creates your Admin account in Redis and prints your one-time `sc_...` token in the terminal.
+2. **Environment variable bootstrap (great for Vercel)**: Generate a random token:
+   ```bash
+   node -e "console.log('sc_' + require('crypto').randomBytes(32).toString('base64url'))"
+   ```
+   Add `BOOTSTRAP_ADMIN_NAME="YourMinecraftName"` and `BOOTSTRAP_ADMIN_TOKEN="sc_..."` to `apps/web/.env.local` or Vercel Environment Variables. Sign in at `/` with that token—if Redis has 0 members, SharedCraft creates your Admin account automatically (storing only its SHA-256 hash). Remove `BOOTSTRAP_ADMIN_TOKEN` afterward.
+
+### How do my friends get their tokens?
+Sign into the Web Dashboard (`/`) as Admin -> under **Members & Tokens (Admin)**, enter your friend's exact (case-sensitive) Minecraft username, choose `member` and whether they can host (`Can host`), and click **Add Member**. Copy the one-time `sc_...` token from the banner and send it to them privately.
+
+### What if someone loses their token (or it gets leaked)?
+Plaintext tokens are never stored and cannot be recovered. Sign into the Web Dashboard as Admin and click **Rotate Token** next to that member—this immediately invalidates the old token and gives you a brand-new `sc_...` token. To permanently remove someone, click **Revoke**.
+
+### Do we need paid hosting or Microsoft/Mojang online accounts?
+No. All players use offline accounts (`online-mode=false`), and player identity is enforced by SharedCraft's per-member token, single-use `30s` join tickets, case-sensitive Login Start verification, and offline-UUID `whitelist.json`. Upstash Redis, Vercel, Google Drive (`drive.file`), and playit.gg all work on their free tiers.
+
+### Why can't I join by typing the playit.gg address directly into Minecraft?
+Direct connections to the playit.gg address do not include SharedCraft's single-use `SCT1` join ticket preamble, so the host's Gate (`:25565`) drops them immediately. Always connect Minecraft to **`127.0.0.1:25570`** while the SharedCraft Desktop app is running.
+
+### What happens if the host's PC crashes or internet cuts out?
+- **Network cut**: If the host cannot renew its lock for `90s`, the app stops the Minecraft server cleanly before the `120s` lock expires and keeps all world changes locally.
+- **Server crash**: Automatically restarts from local files up to 3 times.
+- **App crash**: On relaunch, any orphaned Minecraft server process is found and stopped cleanly.
+- **Takeover & late return**: Once the lock expires or is handed over, another friend with `canHost: true` automatically takes over from the latest 5-minute checkpoint. If the old host returns late with unsynced local changes, SharedCraft backs them up to `data/backups/unsynced-conflict-...` instead of overwriting the newer world.
+
+### Can we use Fabric, Paper, or Forge mods/plugins—or upgrade Minecraft versions?
+Yes! Admins can switch **Server Type** (`vanilla`, `fabric`, `paper`, `forge`), change **MC Version**, and manage mods/plugins with SHA-256 hashes from the Web Dashboard. SharedCraft automatically blocks accidental world downgrades and creates a full local backup before any version upgrade.
+
+### Where are local backups and session logs stored?
+Inside Electron's `userData/data/` folder (`~/.config/SharedCraft/data/` on Linux, `~/Library/Application Support/SharedCraft/data/` on macOS, `%APPDATA%\SharedCraft\data\` on Windows) under `backups/` and `logs/`. You can also click **Export Logs** in the Desktop app to save a secret-redacted session log anywhere.
+
+---
+
+## 10. Roadmap
 
 - [x] **Phase 1**: Monorepo layout & atomic coordinator API
 - [x] **Phase 2**: Google Drive storage (admin OAuth, short-lived tokens, resumable streaming zip sync, SHA-256 verification, backups, 5-version retention)
