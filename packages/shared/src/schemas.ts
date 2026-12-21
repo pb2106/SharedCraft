@@ -1,0 +1,166 @@
+import { z } from "zod";
+import {
+  DEFAULT_CHECKPOINT_INTERVAL_SEC,
+  MAX_CHECKPOINT_INTERVAL_SEC,
+  MIN_CHECKPOINT_INTERVAL_SEC,
+} from "./constants";
+
+export const MinecraftNameSchema = z
+  .string()
+  .min(3)
+  .max(16)
+  .regex(/^[A-Za-z0-9_]+$/, "Minecraft username must be 3-16 alphanumeric/underscore characters");
+
+export const Sha256Schema = z
+  .string()
+  .regex(/^[a-fA-F0-9]{64}$/, "Must be a valid 64-character hex SHA-256 hash")
+  .transform((v) => v.toLowerCase());
+
+export const HostAddressSchema = z
+  .string()
+  .trim()
+  .min(3)
+  .max(255)
+  .regex(
+    /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/,
+    "Address must be a valid hostname or host:port (e.g. example.gl.joinmc.link or host:25565)"
+  );
+
+export const MemberRoleSchema = z.enum(["admin", "member"]);
+export type MemberRole = z.infer<typeof MemberRoleSchema>;
+
+export const ServerTypeSchema = z.enum(["vanilla", "fabric", "paper", "forge"]);
+export type ServerType = z.infer<typeof ServerTypeSchema>;
+
+export const LockSchema = z.object({
+  host: z.string().min(1),
+  hostName: MinecraftNameSchema,
+  address: HostAddressSchema,
+  epoch: z.number().int().positive(),
+  acquiredAt: z.string().datetime(),
+  lastHeartbeat: z.string().datetime(),
+});
+export type Lock = z.infer<typeof LockSchema>;
+
+export const HistoryEntrySchema = z.object({
+  version: z.number().int().positive(),
+  fileId: z.string().min(1).max(256),
+  sha256: Sha256Schema,
+  size: z.number().int().nonnegative(),
+  host: z.string().min(1),
+  hostName: MinecraftNameSchema,
+  time: z.string().datetime(),
+});
+export type HistoryEntry = z.infer<typeof HistoryEntrySchema>;
+
+export const MemberRecordSchema = z.object({
+  id: z.string().min(1),
+  minecraftName: MinecraftNameSchema,
+  tokenHash: Sha256Schema,
+  role: MemberRoleSchema,
+  canHost: z.boolean(),
+  revoked: z.boolean().default(false),
+  createdAt: z.string().datetime(),
+  revokedAt: z.string().datetime().optional(),
+});
+export type MemberRecord = z.infer<typeof MemberRecordSchema>;
+
+export const PublicMemberSchema = MemberRecordSchema.omit({ tokenHash: true });
+export type PublicMember = z.infer<typeof PublicMemberSchema>;
+
+export const ModEntrySchema = z.object({
+  name: z.string().min(1).max(128),
+  filename: z.string().min(1).max(255),
+  sha256: Sha256Schema,
+  url: z.string().url().optional(),
+});
+export type ModEntry = z.infer<typeof ModEntrySchema>;
+
+export const SettingsSchema = z.object({
+  mcVersion: z.string().min(1).max(32),
+  serverType: ServerTypeSchema.default("vanilla"),
+  serverProperties: z.record(z.string(), z.string()).default({}),
+  mods: z.array(ModEntrySchema).default([]),
+  whitelist: z.array(MinecraftNameSchema).default([]),
+  checkpointIntervalSec: z
+    .number()
+    .int()
+    .min(MIN_CHECKPOINT_INTERVAL_SEC)
+    .max(MAX_CHECKPOINT_INTERVAL_SEC)
+    .default(DEFAULT_CHECKPOINT_INTERVAL_SEC),
+});
+export type Settings = z.infer<typeof SettingsSchema>;
+
+// --- API Request Schemas ---
+
+export const JoinRequestSchema = z.object({
+  address: HostAddressSchema.optional(),
+});
+export type JoinRequest = z.infer<typeof JoinRequestSchema>;
+
+export const HeartbeatRequestSchema = z.object({
+  epoch: z.number().int().positive(),
+});
+export type HeartbeatRequest = z.infer<typeof HeartbeatRequestSchema>;
+
+export const ReleaseRequestSchema = z.object({
+  epoch: z.number().int().positive(),
+});
+export type ReleaseRequest = z.infer<typeof ReleaseRequestSchema>;
+
+export const CommitRequestSchema = z.object({
+  epoch: z.number().int().positive(),
+  parent: z.number().int().nonnegative(),
+  fileId: z.string().trim().min(1).max(256),
+  sha256: Sha256Schema,
+  size: z.number().int().nonnegative(),
+});
+export type CommitRequest = z.infer<typeof CommitRequestSchema>;
+
+export const CreateMemberRequestSchema = z.object({
+  minecraftName: MinecraftNameSchema,
+  role: MemberRoleSchema.default("member"),
+  canHost: z.boolean().default(true),
+});
+export type CreateMemberRequest = z.infer<typeof CreateMemberRequestSchema>;
+
+// --- API Response Types ---
+
+export interface StatusResponse {
+  lock: Lock | null;
+  latest: HistoryEntry | null;
+  serverTime: string;
+}
+
+export interface JoinResponse {
+  role: "host" | "guest";
+  lock: Lock | null;
+  latest: HistoryEntry | null;
+}
+
+export interface HeartbeatResponse {
+  ok: true;
+  epoch: number;
+  ttlMs: number;
+}
+
+export interface ReleaseResponse {
+  ok: true;
+}
+
+export interface CommitResponse {
+  version: number;
+  entry: HistoryEntry;
+}
+
+export interface CreateMemberResponse {
+  member: PublicMember;
+  token: string;
+}
+
+export interface ApiErrorResponse {
+  error: string;
+  code?: string;
+  minVersion?: string;
+  details?: unknown;
+}

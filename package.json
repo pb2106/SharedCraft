@@ -1,0 +1,16 @@
+{
+  "name": "sharedcraft",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@9.15.9",
+  "scripts": {
+    "dev:web": "pnpm --filter @sharedcraft/web dev",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "seed:admin": "pnpm --filter @sharedcraft/web seed:admin"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}

@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Environment & secrets (NEVER commit secrets)
+.env
+.env.local
+.env.*.local
+
+# Build outputs
+.next/
+dist/
+out/
+release/
+*.tsbuildinfo
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# Local test/runtime data
+.sharedcraft-local/
