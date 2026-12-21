@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { resumableUpload, type TransferProgress } from "../storage/drive-client.js";
+import type { TransferProgress } from "../storage/drive-client.js";
+import { uploadWorldArchive } from "../storage/s3-client.js";
 import { discoverWorldFolders, zipWorldBundle } from "../storage/world-bundle.js";
 import type { MinecraftServerRunner } from "./runner.js";
 import type { CoordinatorClient } from "./session.js";
@@ -107,16 +108,15 @@ export async function runLiveCheckpoint(options: CheckpointOptions): Promise<Che
       }
     }
 
-    // Outside critical section: zip snapshot copy, upload to Drive, commit
+    // Outside critical section: zip snapshot copy, upload to cloud storage, commit
     const bundle = await zipWorldBundle(snapshotRoot, zipPath, levelName);
-    const upToken = await options.coordinator.getDriveToken("upload", options.epoch);
-    const uploaded = await resumableUpload({
+    const uploaded = await uploadWorldArchive({
+      coordinator: options.coordinator,
+      epoch: options.epoch,
       zipPath: bundle.zipPath,
       fileName: `sharedcraft-checkpoint-v${options.baseVersion + 1}-${Date.now()}.zip`,
-      folderId: upToken.folderId,
-      accessToken: upToken.accessToken,
-      expectedSha256: bundle.sha256,
-      uploadBaseUrl: options.driveUploadBaseUrl,
+      sha256: bundle.sha256,
+      driveUploadBaseUrl: options.driveUploadBaseUrl,
       onProgress: options.onProgress,
       fetchImpl: options.fetchImpl,
     });

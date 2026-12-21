@@ -573,20 +573,32 @@ export default function DashboardClient() {
 
               <div className="sc-card sc-card-hover">
                 <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginBottom: "0.45rem" }}>
-                  GOOGLE DRIVE STORAGE
+                  {overview.storageProvider === "r2"
+                    ? "CLOUDFLARE R2 STORAGE"
+                    : overview.storageProvider === "s3"
+                      ? "S3-COMPATIBLE STORAGE"
+                      : "GOOGLE DRIVE STORAGE"}
                 </div>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}>
-                  <div style={{ fontSize: "1.2rem", fontWeight: 700, color: overview.driveConnected ? "var(--accent-bright)" : "#fcd34d" }}>
-                    {overview.driveConnected ? "Connected" : "Not linked"}
+                  <div style={{ fontSize: "1.2rem", fontWeight: 700, color: overview.storageReady ? "var(--accent-bright)" : "#fcd34d" }}>
+                    {overview.storageReady
+                      ? "Connected"
+                      : overview.storageProvider === "gdrive"
+                        ? "Not linked"
+                        : "Not configured"}
                   </div>
-                  {isAdmin && !overview.driveConnected && (
+                  {isAdmin && overview.storageProvider === "gdrive" && !overview.driveConnected && (
                     <button onClick={handleConnectDrive} className="sc-btn sc-btn-primary sc-btn-sm">
                       Connect
                     </button>
                   )}
                 </div>
                 <div style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginTop: "0.35rem" }}>
-                  drive.file scope · 5-version retention
+                  {overview.storageProvider === "r2"
+                    ? "Zero-egress presigned URLs · 5-version retention"
+                    : overview.storageProvider === "s3"
+                      ? "Direct S3 presigned URLs · 5-version retention"
+                      : "drive.file scope · 5-version retention"}
                 </div>
               </div>
             </div>

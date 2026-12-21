@@ -18,6 +18,7 @@ import { LUA_RESTORE_VERSION } from "./lua";
 import { rotateMemberToken } from "./members";
 import { extractClientIp, rateLimitHeaders } from "./ratelimit";
 import { REDIS_KEYS, parseJsonValue } from "./redis";
+import { getActiveStorageProvider, getS3StorageConfigFromEnv } from "./s3-storage";
 import {
   authenticateTokenString,
   authenticateWebSession,
@@ -143,6 +144,12 @@ export async function handleDashboardOverview(
     .map((r) => parseJsonValue<HistoryEntry>(r))
     .filter((e): e is HistoryEntry => e !== null);
 
+  const storageProvider = deps.s3Store ? deps.s3Store.config.provider : getActiveStorageProvider();
+  const storageReady =
+    storageProvider === "gdrive"
+      ? driveStatus.connected
+      : Boolean(deps.s3Store ?? getS3StorageConfigFromEnv(storageProvider));
+
   const body: DashboardOverviewResponse = {
     me: toPublicMember(auth.member),
     lock: parseJsonValue<Lock>(rawLock),
@@ -152,6 +159,8 @@ export async function handleDashboardOverview(
     settings,
     progress: parseJsonValue<HostProgress>(rawProgress),
     driveConnected: driveStatus.connected,
+    storageProvider,
+    storageReady,
     serverTime: deps.now().toISOString(),
   };
 

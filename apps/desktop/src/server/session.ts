@@ -19,8 +19,11 @@ import {
   type ReleaseReason,
   type ReleaseResponse,
   type StatusResponse,
+  type StorageTransferRequest,
+  type StorageTransferResponse,
 } from "@sharedcraft/shared";
-import { resumableDownload, resumableUpload, type TransferProgress } from "../storage/drive-client.js";
+import type { TransferProgress } from "../storage/drive-client.js";
+import { downloadWorldArchive, uploadWorldArchive } from "../storage/s3-client.js";
 import { installWorldBundleFromZip, zipWorldBundle } from "../storage/world-bundle.js";
 import { runLiveCheckpoint, type CheckpointResult } from "./checkpoint.js";
 import { writeEulaFile, writeServerProperties } from "./config.js";
@@ -38,6 +41,7 @@ export interface CoordinatorClient {
   join(address?: string): Promise<JoinResponse>;
   heartbeat?: (epoch: number) => Promise<HeartbeatResponse>;
   getDriveToken(purpose: DriveTokenPurpose, epoch?: number): Promise<DriveTokenResponse>;
+  requestStorageTransfer?: (req: StorageTransferRequest) => Promise<StorageTransferResponse>;
   commit(payload: CommitRequest): Promise<CommitResponse>;
   release(epoch: number, reason?: ReleaseReason): Promise<ReleaseResponse>;
   issueTicket?: () => Promise<IssueTicketResponse>;
@@ -95,6 +99,9 @@ export function createHttpCoordinatorClient(options: {
         "/api/drive/token",
         epoch !== undefined ? { purpose, epoch } : { purpose }
       );
+    },
+    requestStorageTransfer(req: StorageTransferRequest) {
+      return requestJson<StorageTransferResponse>("POST", "/api/storage/transfer", req);
     },
     commit(payload: CommitRequest) {
       return requestJson<CommitResponse>("POST", "/api/commit", payload);
@@ -259,21 +266,20 @@ export class HostSessionManager {
         // Our local files are already up to date with the newly committed version — no pull needed!
         this.baseVersion = recovery.committedVersion;
       } else if (joinRes.latest) {
-        // 3. Pull latest world from Google Drive
-        const dlToken = await this.options.coordinator.getDriveToken("download");
+        // 3. Pull latest world from cloud storage (Google Drive, Cloudflare R2, or S3)
         await fsp.mkdir(this.options.tempDir, { recursive: true });
         const tempZip = path.join(
           this.options.tempDir,
           `pull-v${joinRes.latest.version}-${crypto.randomBytes(4).toString("hex")}.zip.part`
         );
         try {
-          await resumableDownload({
+          await downloadWorldArchive({
+            coordinator: this.options.coordinator,
             fileId: joinRes.latest.fileId,
             destPath: tempZip,
-            accessToken: dlToken.accessToken,
             expectedSha256: joinRes.latest.sha256,
             expectedSize: joinRes.latest.size,
-            apiBaseUrl: this.options.driveApiBaseUrl,
+            driveApiBaseUrl: this.options.driveApiBaseUrl,
             onProgress: (p) => this.options.onProgress?.("download", p),
             fetchImpl: this.options.fetchImpl,
           });
@@ -397,14 +403,13 @@ export class HostSessionManager {
 
     try {
       const bundle = await zipWorldBundle(this.options.serverDir, zipPath, levelName);
-      const upToken = await this.options.coordinator.getDriveToken("upload", epoch);
-      const uploaded = await resumableUpload({
+      const uploaded = await uploadWorldArchive({
+        coordinator: this.options.coordinator,
+        epoch,
         zipPath: bundle.zipPath,
         fileName: `sharedcraft-v${this.baseVersion + 1}-${Date.now()}.zip`,
-        folderId: upToken.folderId,
-        accessToken: upToken.accessToken,
-        expectedSha256: bundle.sha256,
-        uploadBaseUrl: this.options.driveUploadBaseUrl,
+        sha256: bundle.sha256,
+        driveUploadBaseUrl: this.options.driveUploadBaseUrl,
         onProgress: (p) => this.options.onProgress?.("upload", p),
         fetchImpl: this.options.fetchImpl,
       });

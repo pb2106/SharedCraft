@@ -20,9 +20,9 @@
 1. [Quick Start for Friends (Players)](#1-quick-start-for-friends-players)
 2. [Complete Admin Setup (One-Time, ~15 mins)](#2-complete-admin-setup-one-time-15-mins)
    - [Step 1: Create a Free Upstash Redis Database](#step-1-create-a-free-upstash-redis-database)
-   - [Step 2: Set Up Google Drive Storage](#step-2-set-up-google-drive-storage)
+   - [Step 2: Choose & Set Up Your World Storage (Google Drive, Cloudflare R2, or S3-Compatible)](#step-2-choose--set-up-your-world-storage-google-drive-cloudflare-r2-or-s3-compatible)
    - [Step 3: Deploy the Coordinator & Dashboard to Vercel](#step-3-deploy-the-coordinator--dashboard-to-vercel)
-   - [Step 4: Sign In, Link Google Drive & Add Friends](#step-4-sign-in-link-google-drive--add-friends)
+   - [Step 4: Sign In, Link Storage & Add Friends](#step-4-sign-in-link-storage--add-friends)
    - [Step 5: Set Up playit.gg (For Each Potential Host)](#step-5-set-up-playitgg-for-each-potential-host)
    - [Step 6: (Optional) Import an Existing Single-Player World](#step-6-optional-import-an-existing-single-player-world)
 3. [How to Use SharedCraft Day-to-Day](#3-how-to-use-sharedcraft-day-to-day)
@@ -66,7 +66,7 @@ If your friend group's admin has already set up SharedCraft, here is everything 
 
 ## 2. Complete Admin Setup (One-Time, ~15 mins)
 
-All cloud services used by SharedCraft (**Upstash Redis**, **Google Drive**, **Vercel**, and **playit.gg**) work on their **free tiers**.
+All cloud services used by SharedCraft (**Upstash Redis**, your chosen **World Storage**, **Vercel**, and **playit.gg**) work on their **free tiers**.
 
 ### Step 1: Create a Free Upstash Redis Database
 1. Sign up at [console.upstash.com](https://console.upstash.com) and click **Create Database**.
@@ -75,9 +75,16 @@ All cloud services used by SharedCraft (**Upstash Redis**, **Google Drive**, **V
    - `UPSTASH_REDIS_REST_URL`
    - `UPSTASH_REDIS_REST_TOKEN`
 
-### Step 2: Set Up Google Drive Storage
-World zips are uploaded and downloaded directly between players' PCs and one shared Google Drive account (15 GB free)—file bytes never pass through Vercel.
+### Step 2: Choose & Set Up Your World Storage (Google Drive, Cloudflare R2, or S3-Compatible)
+World zips are uploaded and downloaded **directly** between players' PCs and your storage provider—file bytes never pass through Vercel. Pick **one** of the three options below:
 
+| Provider | `STORAGE_PROVIDER` | Free Tier | Setup Difficulty | Best For |
+| --- | --- | --- | --- | --- |
+| **Cloudflare R2** | `r2` | 10 GB storage, **0 egress fees** | Fastest (2 mins, no OAuth) | Most groups *(needs card on file for free tier)* |
+| **Google Drive** *(default)* | `gdrive` | 15 GB storage | ~5 mins (one-time OAuth) | Zero credit card required |
+| **S3-Compatible** (Backblaze B2, Supabase S3, MinIO, AWS S3) | `s3` | Backblaze B2: 10 GB free (no card!) | ~3 mins (bucket + API key) | Self-hosting or free S3 without a card |
+
+#### Option A: Google Drive (`STORAGE_PROVIDER=gdrive` — default)
 1. Go to [Google Cloud Console](https://console.cloud.google.com/) and create a new project (e.g. `SharedCraft`).
 2. Go to **APIs & Services -> Library**, search for **Google Drive API**, and click **Enable**.
 3. Go to **APIs & Services -> OAuth consent screen**:
@@ -91,39 +98,62 @@ World zips are uploaded and downloaded directly between players' PCs and one sha
      - `http://localhost:3000/api/drive/oauth/callback` *(optional, for local dev)*
 5. Copy your **Client ID** (`GOOGLE_CLIENT_ID`) and **Client Secret** (`GOOGLE_CLIENT_SECRET`).
 
+#### Option B: Cloudflare R2 (`STORAGE_PROVIDER=r2`)
+1. Open [Cloudflare Dashboard](https://dash.cloudflare.com/) -> **R2 Object Storage** -> **Create bucket** (e.g. `sharedcraft-worlds`).
+2. Note your **Account ID** (shown on the R2 overview page).
+3. Click **Manage R2 API Tokens** -> **Create API Token**:
+   - Permissions: **Object Read & Write**
+   - Specify bucket: `sharedcraft-worlds`
+4. Copy `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY`. *(No OAuth flow or encryption key needed!)*
+
+#### Option C: Backblaze B2 / Supabase S3 / MinIO / AWS S3 (`STORAGE_PROVIDER=s3`)
+1. Create a private bucket (e.g. `sharedcraft-worlds`) in [Backblaze B2](https://www.backblaze.com/cloud-storage), Supabase Storage (S3 protocol), AWS S3, or your own MinIO server.
+2. Create an S3-compatible application key / access key scoped to that bucket.
+3. Copy these 5 values:
+   - `S3_ENDPOINT` (e.g. `https://s3.us-west-004.backblazeb2.com` or `https://s3.us-east-1.amazonaws.com`)
+   - `S3_REGION` (e.g. `us-west-004` or `us-east-1`)
+   - `S3_BUCKET` (e.g. `sharedcraft-worlds`)
+   - `S3_ACCESS_KEY_ID`
+   - `S3_SECRET_ACCESS_KEY`
+
 ### Step 3: Deploy the Coordinator & Dashboard to Vercel
 1. Fork or push this repository to GitHub.
 2. Go to [vercel.com](https://vercel.com) -> **Add New Project** -> import your SharedCraft repo.
 3. **Important:** Set **Root Directory** to `apps/web` (Framework Preset **Next.js** and `pnpm` are auto-detected).
-4. Generate two random secrets on your computer (or any password generator):
+4. Generate your initial Admin token (and encryption key if using Google Drive):
    ```bash
    # 1. Your initial Admin login token:
    node -e "console.log('sc_' + require('crypto').randomBytes(32).toString('base64url'))"
 
-   # 2. A 32-byte encryption key for storing the Drive refresh token at rest:
+   # 2. (Google Drive only) 32-byte encryption key for storing the Drive refresh token at rest:
    node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
    ```
 5. Add these **Environment Variables** in Vercel Project Settings:
 
+   **Always required:**
    | Variable | Value |
    | --- | --- |
    | `UPSTASH_REDIS_REST_URL` | From Step 1 |
    | `UPSTASH_REDIS_REST_TOKEN` | From Step 1 |
    | `BOOTSTRAP_ADMIN_NAME` | Your exact Minecraft username (case-sensitive) |
    | `BOOTSTRAP_ADMIN_TOKEN` | The `sc_...` admin token you generated above |
-   | `GOOGLE_CLIENT_ID` | From Step 2 |
-   | `GOOGLE_CLIENT_SECRET` | From Step 2 |
-   | `GOOGLE_REDIRECT_URI` | `https://YOUR-PROJECT.vercel.app/api/drive/oauth/callback` |
-   | `DRIVE_TOKEN_ENCRYPTION_KEY` | The 64-char hex encryption key you generated above |
+   | `STORAGE_PROVIDER` | `gdrive` *(default)*, `r2`, or `s3` |
    | `MIN_APP_VERSION` | `0.1.0` *(optional)* |
 
-6. Click **Deploy**. *(Once deployed, make sure `GOOGLE_REDIRECT_URI` in both Vercel and Google Cloud Console matches your real `https://....vercel.app/api/drive/oauth/callback` URL!)*
+   **Plus the variables for your chosen storage option:**
+   - **If `STORAGE_PROVIDER=gdrive`:** `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` (`https://YOUR-PROJECT.vercel.app/api/drive/oauth/callback`), `DRIVE_TOKEN_ENCRYPTION_KEY`
+   - **If `STORAGE_PROVIDER=r2`:** `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`
+   - **If `STORAGE_PROVIDER=s3`:** `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`
 
-### Step 4: Sign In, Link Google Drive & Add Friends
+6. Click **Deploy**.
+
+### Step 4: Sign In, Link Storage & Add Friends
 1. Open your deployed Vercel URL (`https://your-project.vercel.app`) in your browser.
 2. Paste your `BOOTSTRAP_ADMIN_TOKEN` (`sc_...`) and click **Sign In to Dashboard**.
    - On your very first sign-in, SharedCraft automatically creates your Admin account in Redis (storing only its SHA-256 hash). You can remove `BOOTSTRAP_ADMIN_TOKEN` from Vercel env vars afterward.
-3. On the **Overview** tab, click **Connect** on the **Google Drive Storage** card and approve `drive.file` access in Google. This one-time flow creates a `SharedCraft Worlds` folder and saves the encrypted refresh token on the server only.
+3. Check the **Storage** card on the **Overview** tab:
+   - **Google Drive:** Click **Connect** and approve `drive.file` access in Google (one-time flow; refresh token is stored encrypted on the server only).
+   - **Cloudflare R2 / S3-Compatible:** Shows **Connected** automatically as soon as your env vars are deployed!
 4. Open the **Members** tab -> add each friend's exact (case-sensitive) Minecraft username, choose whether they can host (`Can host`), and copy their one-time `sc_...` token to send to them.
 5. Open the **Settings & Whitelist** tab -> choose your server type (`Vanilla`, `Fabric`, `Paper`, or `Forge`), Minecraft version, add everyone's usernames to the **Whitelist**, and click **Save Settings**.
 
@@ -242,7 +272,7 @@ By design! Direct connections bypass SharedCraft's single-use `SCT1` join ticket
 | **Desktop App** | [`apps/desktop`](apps/desktop) | Electron + TypeScript (Windows, Linux, macOS Intel & Apple Silicon) | Runs Vanilla/Fabric/Paper/Forge server, streams world zips directly with Google Drive, runs local forwarder (`:25570`) & host gate (`:25565`), handles checkpoints & crash recovery |
 | **Shared Protocol & Schemas** | [`packages/shared`](packages/shared) | TypeScript + Zod | Shared types, request/response validation, semver check, offline UUID v3 generator, protocol constants |
 | **State Store** | Upstash Redis | `@upstash/redis` + `@upstash/ratelimit` | Atomic Lua lock (`120s` TTL), monotonic epochs, version history, hashed member tokens, settings, single-use join tickets, web sessions |
-| **World Storage** | Google Drive (`drive.file` scope) | Direct resumable upload/download | World zip bytes travel directly between PCs and Drive—never through Vercel |
+| **World Storage** | Google Drive (`gdrive`), Cloudflare R2 (`r2`), or S3-Compatible (`s3`) | Direct resumable upload/download (OAuth short-lived token or AWS SigV4 presigned URLs) | World zip bytes travel directly between PCs and your bucket/Drive—never through Vercel. Supports both classic (`<=1.21.x`: `region/`, `DIM-1/`, `DIM1/`, `playerdata/`) and modern (`26.x`: `dimensions/`, `players/data/`) Minecraft world folder layouts |
 | **Tunnel** | playit.gg | One agent & tunnel per host | Exposes host gate (`:25565`) without port forwarding |
 
 ### Connection Path
@@ -256,7 +286,7 @@ Minecraft Client
 
 ### Core Invariants & Security Controls
 1. **Single-host lock & monotonic epochs**: Redis Lua scripts guarantee at most one host holds the lock; stale epochs cannot heartbeat, commit, release, or redeem tickets.
-2. **Verified linear history**: `POST /api/commit` verifies exact byte size and `sha256Checksum` on Google Drive before atomically advancing `parent == latest.version` (integer comparison only). Older files beyond 5 versions are permanently deleted only *after* a new commit succeeds.
+2. **Verified linear history**: `POST /api/commit` verifies exact byte size (and checksum) directly against Google Drive / Cloudflare R2 / S3 before atomically advancing `parent == latest.version` (integer comparison only). Older files beyond 5 versions are permanently deleted only *after* a new commit succeeds.
 3. **Auth & Web Hardening**: SHA-256 hashed tokens with constant-time comparison; `HttpOnly; SameSite=Lax` (`Secure` in prod) web sessions + Origin CSRF validation; `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and CSP on OAuth callbacks; sliding-window `@upstash/ratelimit` per IP and per member.
 4. **Network & File Hardening**: `SCT1` single-use `30s` join tickets (long-term tokens never cross playit.gg); case-sensitive Minecraft Handshake + Login Start verification; slowloris & oversized connection dropping; zip path-traversal & symlink blocking; NBT bounds & 32 MiB GZIP zip-bomb caps; Electron `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, navigation lockdown; `0600` secret-redacted per-session logs.
 
@@ -273,7 +303,7 @@ Minecraft Client
 # Install dependencies
 pnpm install
 
-# Copy env template and fill in Upstash + Google OAuth credentials
+# Copy env template and fill in Upstash + your chosen storage credentials (Drive, R2, or S3)
 cp .env.example apps/web/.env.local
 
 # Start the Next.js Coordinator & Dashboard locally (http://localhost:3000)
@@ -304,7 +334,7 @@ pnpm build && pnpm typecheck
 ## 9. Running Tests & Chaos Engineering
 
 ```bash
-# Run all 65 unit, integration, security, and chaos engineering tests
+# Run all unit, integration, security, multi-storage, and chaos engineering tests
 pnpm test
 
 # Run the real-Redis 7 Lua atomicity + TTL expiry integration test via Docker
@@ -319,7 +349,7 @@ docker stop sc-redis
 - 10-way simultaneous single-use ticket replay storm (strictly 1 redemption)
 - Mid-session host revocation + TTL expiry takeover
 - `SIGKILL` server crash 4× (3 auto-restarts from local files + crash limit) & orphaned server PID reaping on app relaunch
-- 90s network-cut fail-stop, mid-upload `503` recovery (`308`/`Range`), mid-download cutoff (`206`), corrupted SHA-256 download protection, checkpoint `save-on` guarantee on copy failure, late-returning host conflict backup, and `Windows -> Linux -> macOS -> Windows` cross-OS world transfer.
+- 90s network-cut fail-stop, mid-upload `503` recovery (`308`/`Range` & R2/S3 retry), mid-download cutoff (`206`), corrupted SHA-256 download protection, checkpoint `save-on` guarantee on copy failure, late-returning host conflict backup, classic (`<=1.21.x`) + modern (`26.x`) world folder round-trips, and `Windows -> Linux -> macOS -> Windows` cross-OS world transfer.
 
 ---
 
@@ -333,14 +363,15 @@ Desktop API endpoints require `Authorization: Bearer <TOKEN>` and `x-app-version
 | `GET /api/status` | Member | Current `lock`, `latest` version, `sessionState`, `serverTime` |
 | `POST /api/join` | Member | Atomic lock acquisition (`{ address }`) or guest join |
 | `POST /api/heartbeat` | Host | Renew lock TTL (`{ epoch }`) |
-| `POST /api/commit` | Host | Verify Drive upload & commit new version (`{ epoch, parent, fileId, sha256, size }`) |
+| `POST /api/commit` | Host | Verify cloud upload & commit new version (`{ epoch, parent, fileId, sha256, size }`) |
 | `POST /api/release` | Host | Release lock (`{ epoch, reason: "handover" \| "end_session" }`) |
 | `POST /api/tickets` | Member | Issue single-use 30s join ticket bound to member & active epoch |
 | `POST /api/tickets/redeem` | Host | Atomically redeem join ticket (`{ ticket, epoch }`) |
+| `POST /api/storage/transfer` | Member | Unified transfer broker: returns Google Drive token **or** Cloudflare R2 / S3 presigned URL (`upload` active host epoch only; `download` any member) |
 | `POST /api/drive/oauth/start` | Admin | Start one-time Google Drive OAuth flow |
 | `GET /api/drive/oauth/callback` | OAuth | Complete OAuth & store encrypted refresh token on server |
 | `GET /api/drive/status` | Member | Check Drive connection & folder ID |
-| `POST /api/drive/token` | Member | Mint short-lived Drive access token (`download` for all; `upload` for active host epoch only) |
+| `POST /api/drive/token` | Member | Legacy Google Drive token endpoint |
 | `POST /api/dashboard/login` | Public | Exchange member/admin token for `HttpOnly` web session cookie |
 | `POST /api/dashboard/logout` | Session | Destroy web session & clear cookie |
 | `GET /api/dashboard/overview` | Member | Live dashboard overview (host, heartbeat, history, settings, progress, Drive) |

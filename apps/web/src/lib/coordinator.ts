@@ -10,6 +10,7 @@ import {
   MIN_APP_VERSION,
   RedeemTicketRequestSchema,
   ReleaseRequestSchema,
+  StorageTransferRequestSchema,
   TICKET_TTL_MS,
   isAppVersionSupported,
   type ApiErrorResponse,
@@ -25,6 +26,7 @@ import {
   type ReleaseResponse,
   type SessionState,
   type StatusResponse,
+  type StorageTransferResponse,
 } from "@sharedcraft/shared";
 import { authenticateRequest } from "./auth";
 import {
@@ -48,6 +50,12 @@ import {
   type RateLimiter,
 } from "./ratelimit";
 import { REDIS_KEYS, getRedis, parseJsonValue, type RedisAdapter } from "./redis";
+import {
+  createS3ObjectStore,
+  getActiveStorageProvider,
+  getS3StorageConfigFromEnv,
+  type S3ObjectStore,
+} from "./s3-storage";
 
 export interface CoordinatorDeps {
   redis: RedisAdapter;
@@ -56,17 +64,21 @@ export interface CoordinatorDeps {
   lockTtlMs: number;
   now: () => Date;
   driveProvider?: DriveProvider;
+  s3Store?: S3ObjectStore | null;
   requireDriveVerification?: boolean;
 }
 
 export function getDefaultDeps(): CoordinatorDeps {
+  const provider = getActiveStorageProvider();
+  const s3Cfg = provider === "r2" || provider === "s3" ? getS3StorageConfigFromEnv(provider) : null;
   return {
     redis: getRedis(),
     rateLimiter: getUpstashRateLimiter(),
     minAppVersion: process.env.MIN_APP_VERSION?.trim() || MIN_APP_VERSION,
     lockTtlMs: LOCK_TTL_MS,
     now: () => new Date(),
-    driveProvider: createGoogleDriveProvider(),
+    driveProvider: provider === "gdrive" ? createGoogleDriveProvider() : undefined,
+    s3Store: s3Cfg ? createS3ObjectStore(s3Cfg) : null,
     requireDriveVerification: true,
   };
 }
@@ -392,9 +404,23 @@ export async function handleCommit(req: Request, deps: CoordinatorDeps = getDefa
     );
   }
 
-  // Invariant: A version is published only after its upload is verified on Google Drive.
-  const shouldVerifyDrive = Boolean(deps.driveProvider) && (deps.requireDriveVerification ?? false);
-  if (shouldVerifyDrive && deps.driveProvider) {
+  // Invariant: A version is published only after its upload is verified in cloud storage.
+  const shouldVerify = deps.requireDriveVerification ?? false;
+  if (shouldVerify && deps.s3Store) {
+    const verification = await deps.s3Store.verifyUploadedObject({
+      fileId,
+      expectedSha256: sha256,
+      expectedSize: size,
+    });
+    if (!verification.ok) {
+      return errorResponse(
+        422,
+        `Upload verification failed: ${verification.reason ?? "object size or SHA-256 mismatch"}`,
+        { code: "UPLOAD_VERIFICATION_FAILED" },
+        guard.headers
+      );
+    }
+  } else if (shouldVerify && deps.driveProvider) {
     const driveCfg = await getStoredDriveConfig(deps.redis);
     if (!driveCfg) {
       return errorResponse(
@@ -454,8 +480,29 @@ export async function handleCommit(req: Request, deps: CoordinatorDeps = getDefa
     );
   }
 
-  // Keep the last 5 versions; delete older Drive files permanently ONLY AFTER the new commit succeeds.
-  if (deps.driveProvider) {
+  // Keep the last 5 versions; delete older files permanently ONLY AFTER the new commit succeeds.
+  if (deps.s3Store) {
+    const allRaw = await deps.redis.lrange(REDIS_KEYS.HISTORY, 0, -1);
+    if (allRaw.length > 5) {
+      const entries = allRaw
+        .map((r) => parseJsonValue<HistoryEntry>(r))
+        .filter((e): e is HistoryEntry => e !== null);
+      const retainedIds = new Set(entries.slice(0, 5).map((e) => e.fileId));
+      const expired = entries.slice(5);
+      let allDeleted = true;
+      for (const old of expired) {
+        if (retainedIds.has(old.fileId)) continue;
+        try {
+          await deps.s3Store.deleteObjectPermanently(old.fileId);
+        } catch {
+          allDeleted = false;
+        }
+      }
+      if (allDeleted) {
+        await deps.redis.ltrim(REDIS_KEYS.HISTORY, 0, 4);
+      }
+    }
+  } else if (deps.driveProvider) {
     const driveCfg = await getStoredDriveConfig(deps.redis);
     if (driveCfg) {
       await pruneOldDriveVersions(deps.redis, deps.driveProvider).catch(() => {
@@ -769,5 +816,125 @@ export async function handleRedeemTicket(
   };
   return jsonResponse(body, 200, guard.headers);
 }
+
+// --- Multi-Provider Storage Transfer Handler (Google Drive, Cloudflare R2, S3-Compatible) ---
+
+function sanitizeObjectFileName(raw?: string): string {
+  const base = (raw ?? "world.zip").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 96);
+  return base.endsWith(".zip") ? base : `${base}.zip`;
+}
+
+export async function handleStorageTransfer(
+  req: Request,
+  deps: CoordinatorDeps = getDefaultDeps()
+): Promise<Response> {
+  const guard = await guardRequest(req, "drive", deps);
+  if (!guard.ok) return guard.response;
+
+  const parsedBody = await parseJsonBody(req);
+  if (!parsedBody.ok) return parsedBody.response;
+
+  const validated = StorageTransferRequestSchema.safeParse(parsedBody.data);
+  if (!validated.success) {
+    return errorResponse(
+      400,
+      "Invalid storage transfer request body",
+      { code: "VALIDATION_ERROR", details: validated.error.flatten() },
+      guard.headers
+    );
+  }
+
+  const { purpose, epoch, fileId, fileName } = validated.data;
+
+  // Upload authorization: ONLY the active host holding the matching epoch may upload.
+  if (purpose === "upload") {
+    const rawLock = await deps.redis.get(REDIS_KEYS.LOCK);
+    const lock = parseJsonValue<Lock>(rawLock);
+    if (!lock || lock.host !== guard.member.id || lock.epoch !== epoch) {
+      return errorResponse(
+        403,
+        "Only the active host with the matching epoch may upload a world.",
+        { code: "NOT_ACTIVE_HOST" },
+        guard.headers
+      );
+    }
+  }
+
+  // S3 / Cloudflare R2 presigned URL mode
+  if (deps.s3Store) {
+    const expiresInSec = 1800; // 30 min for large world uploads/downloads
+    const expiresAt = new Date(deps.now().getTime() + expiresInSec * 1000).toISOString();
+
+    if (purpose === "upload") {
+      const safeName = sanitizeObjectFileName(fileName);
+      const nonce = crypto.randomBytes(8).toString("hex");
+      const objectKey = `worlds/${deps.now().getTime()}-${nonce}-${safeName}`;
+      const presignedUrl = deps.s3Store.presignUpload(objectKey, expiresInSec);
+      const body: StorageTransferResponse = {
+        provider: deps.s3Store.config.provider,
+        purpose: "upload",
+        method: "PUT",
+        presignedUrl,
+        fileId: objectKey,
+        expiresAt,
+        requiredHeaders: {
+          "content-type": "application/zip",
+        },
+      };
+      return jsonResponse(body, 200, guard.headers);
+    }
+
+    // purpose === "download"
+    const targetKey = fileId!;
+    if (targetKey.includes("..") || targetKey.startsWith("/")) {
+      return errorResponse(400, "Invalid object key", { code: "VALIDATION_ERROR" }, guard.headers);
+    }
+    const presignedUrl = deps.s3Store.presignDownload(targetKey, expiresInSec);
+    const body: StorageTransferResponse = {
+      provider: deps.s3Store.config.provider,
+      purpose: "download",
+      method: "GET",
+      presignedUrl,
+      fileId: targetKey,
+      expiresAt,
+    };
+    return jsonResponse(body, 200, guard.headers);
+  }
+
+  // Google Drive OAuth short-lived token mode
+  if (deps.driveProvider) {
+    try {
+      const issued = await issueMemberDriveToken(
+        deps.redis,
+        guard.member,
+        { purpose, epoch },
+        deps.driveProvider,
+        deps.now
+      );
+      if (!issued.ok) {
+        return errorResponse(issued.status, issued.error, { code: issued.code }, guard.headers);
+      }
+      const body: StorageTransferResponse = {
+        provider: "gdrive",
+        purpose: issued.data.purpose,
+        accessToken: issued.data.accessToken,
+        expiresAt: issued.data.expiresAt,
+        folderId: issued.data.folderId,
+      };
+      return jsonResponse(body, 200, guard.headers);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Failed to mint Google Drive token";
+      return errorResponse(502, message, { code: "DRIVE_TOKEN_ERROR" }, guard.headers);
+    }
+  }
+
+  return errorResponse(
+    503,
+    "No world storage provider is configured. Configure Google Drive, Cloudflare R2, or S3-compatible storage.",
+    { code: "STORAGE_UNAVAILABLE" },
+    guard.headers
+  );
+}
+
 
 

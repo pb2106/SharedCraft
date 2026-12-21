@@ -2,7 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { resumableUpload, type TransferProgress } from "../storage/drive-client.js";
+import type { TransferProgress } from "../storage/drive-client.js";
+import { uploadWorldArchive } from "../storage/s3-client.js";
 import { discoverWorldFolders, zipWorldBundle } from "../storage/world-bundle.js";
 import type { LocalStateStore } from "./local-state.js";
 import type { CoordinatorClient } from "./session.js";
@@ -59,14 +60,13 @@ export async function recoverUnsyncedChanges(
 
     try {
       const bundle = await zipWorldBundle(options.serverDir, zipPath, levelName);
-      const upToken = await options.coordinator.getDriveToken("upload", options.epoch);
-      const uploaded = await resumableUpload({
+      const uploaded = await uploadWorldArchive({
+        coordinator: options.coordinator,
+        epoch: options.epoch,
         zipPath: bundle.zipPath,
         fileName: `sharedcraft-recovery-v${state.baseVersion + 1}-${Date.now()}.zip`,
-        folderId: upToken.folderId,
-        accessToken: upToken.accessToken,
-        expectedSha256: bundle.sha256,
-        uploadBaseUrl: options.driveUploadBaseUrl,
+        sha256: bundle.sha256,
+        driveUploadBaseUrl: options.driveUploadBaseUrl,
         onProgress: options.onProgress,
         fetchImpl: options.fetchImpl,
       });

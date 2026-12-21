@@ -268,6 +268,45 @@ export const HostProgressSchema = z.object({
 });
 export type HostProgress = z.infer<typeof HostProgressSchema>;
 
+export const StorageProviderTypeSchema = z.enum(["gdrive", "r2", "s3"]);
+export type StorageProviderType = z.infer<typeof StorageProviderTypeSchema>;
+
+export const StorageTransferRequestSchema = z
+  .object({
+    purpose: DriveTokenPurposeSchema,
+    epoch: z.number().int().positive().optional(),
+    fileId: z.string().min(1).max(512).optional(),
+    fileName: z.string().min(1).max(255).optional(),
+    sha256: Sha256Schema.optional(),
+  })
+  .refine((data) => data.purpose !== "upload" || data.epoch !== undefined, {
+    message: "epoch is required when requesting an upload transfer",
+    path: ["epoch"],
+  })
+  .refine((data) => data.purpose !== "download" || data.fileId !== undefined, {
+    message: "fileId is required when requesting a download transfer",
+    path: ["fileId"],
+  });
+export type StorageTransferRequest = z.infer<typeof StorageTransferRequestSchema>;
+
+export type StorageTransferResponse =
+  | {
+      provider: "gdrive";
+      purpose: DriveTokenPurpose;
+      accessToken: string;
+      expiresAt: string;
+      folderId: string;
+    }
+  | {
+      provider: "r2" | "s3";
+      purpose: DriveTokenPurpose;
+      method: "PUT" | "GET";
+      presignedUrl: string;
+      fileId: string; // S3/R2 object key
+      expiresAt: string;
+      requiredHeaders?: Record<string, string>;
+    };
+
 export interface DashboardOverviewResponse {
   me: PublicMember;
   lock: Lock | null;
@@ -277,8 +316,11 @@ export interface DashboardOverviewResponse {
   settings: Settings;
   progress: HostProgress | null;
   driveConnected: boolean;
+  storageProvider: StorageProviderType;
+  storageReady: boolean;
   serverTime: string;
 }
+
 
 
 

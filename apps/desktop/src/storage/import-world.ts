@@ -4,8 +4,9 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { offlinePlayerUuid } from "@sharedcraft/shared";
 import type { CoordinatorClient } from "../server/session.js";
-import { resumableUpload, type TransferProgress } from "./drive-client.js";
+import type { TransferProgress } from "./drive-client.js";
 import { parseNbtBuffer, TAG_COMPOUND, TAG_STRING, writeGzippedNbt, type NbtCompound } from "./nbt.js";
+import { uploadWorldArchive } from "./s3-client.js";
 import { zipWorldBundle } from "./world-bundle.js";
 
 export interface ValidatedWorldInfo {
@@ -246,14 +247,13 @@ export async function importSinglePlayerWorld(
     }
 
     const bundle = await zipWorldBundle(stageRoot, zipPath, "world");
-    const upToken = await options.coordinator.getDriveToken("upload", acquiredEpoch);
-    const uploaded = await resumableUpload({
+    const uploaded = await uploadWorldArchive({
+      coordinator: options.coordinator,
+      epoch: acquiredEpoch,
       zipPath: bundle.zipPath,
       fileName: `sharedcraft-import-v1-${Date.now()}.zip`,
-      folderId: upToken.folderId,
-      accessToken: upToken.accessToken,
-      expectedSha256: bundle.sha256,
-      uploadBaseUrl: options.driveUploadBaseUrl,
+      sha256: bundle.sha256,
+      driveUploadBaseUrl: options.driveUploadBaseUrl,
       onProgress: options.onProgress,
       fetchImpl: options.fetchImpl,
     });

@@ -403,8 +403,16 @@ describe("Phase 5 Heartbeat, Anti-Crash, Checkpoints, Recovery & Takeover", () =
       const pid = session.getRunner().getPid();
       expect(pid).toBeTruthy();
       process.kill(pid!, "SIGKILL");
-      // Wait for restart or crash limit callback
-      await new Promise((r) => setTimeout(r, 350));
+      // Deterministically wait for restart or crash limit callback
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        const done =
+          i <= 3
+            ? restartedAttempts.length >= i && session.getRunner().getPid() !== null && session.getRunner().getPid() !== pid
+            : crashLimitHit > 0;
+        if (done) break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
     }
 
     expect(restartedAttempts).toEqual([1, 2, 3]);

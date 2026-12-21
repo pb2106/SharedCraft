@@ -4,6 +4,7 @@ export const DESKTOP_APP_VERSION = MIN_APP_VERSION;
 
 export * from "./storage/zip.js";
 export * from "./storage/drive-client.js";
+export * from "./storage/s3-client.js";
 export * from "./storage/world-sync.js";
 export * from "./storage/world-bundle.js";
 export * from "./storage/nbt.js";
