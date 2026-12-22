@@ -262,6 +262,7 @@ export class ForgeServerAdapter implements ServerTypeAdapter {
       mavenBaseUrl?: string;
       runtimesDir?: string;
       platform?: NodeJS.Platform;
+      loaderVersion?: string;
       installRunner?: (javaBin: string, installerJar: string, serverDir: string) => Promise<void>;
     }
   ) {}
@@ -273,15 +274,24 @@ export class ForgeServerAdapter implements ServerTypeAdapter {
     const mavenBase =
       this.options?.mavenBaseUrl ?? "https://maven.minecraftforge.net/net/minecraftforge/forge";
 
-    const res = await fetchImpl(promoUrl, {
-      headers: { "user-agent": SHAREDCRAFT_USER_AGENT },
-    });
-    if (!res.ok) {
-      throw new Error(`Forge promotions_slim.json fetch failed (${res.status})`);
+    let forgeVer = this.options?.loaderVersion?.trim();
+    if (forgeVer) {
+      // Allow both "47.3.0" and "1.20.1-47.3.0"
+      const prefix = `${mcVersion}-`;
+      if (forgeVer.startsWith(prefix)) {
+        forgeVer = forgeVer.slice(prefix.length);
+      }
+    } else {
+      const res = await fetchImpl(promoUrl, {
+        headers: { "user-agent": SHAREDCRAFT_USER_AGENT },
+      });
+      if (!res.ok) {
+        throw new Error(`Forge promotions_slim.json fetch failed (${res.status})`);
+      }
+      const data = (await res.json()) as { promos?: Record<string, string> };
+      forgeVer =
+        data.promos?.[`${mcVersion}-recommended`] ?? data.promos?.[`${mcVersion}-latest`];
     }
-    const data = (await res.json()) as { promos?: Record<string, string> };
-    const forgeVer =
-      data.promos?.[`${mcVersion}-recommended`] ?? data.promos?.[`${mcVersion}-latest`];
     if (!forgeVer) {
       throw new Error(`No Forge version found for Minecraft ${mcVersion}`);
     }
@@ -294,7 +304,7 @@ export class ForgeServerAdapter implements ServerTypeAdapter {
       headers: { "user-agent": SHAREDCRAFT_USER_AGENT },
     });
     if (!shaRes.ok) {
-      throw new Error(`Forge installer SHA-1 fetch failed (${shaRes.status})`);
+      throw new Error(`Forge installer SHA-1 fetch failed for ${fullVer} (${shaRes.status}). Check that the Forge version exists.`);
     }
     const expectedSha1 = (await shaRes.text()).trim().split(/\s+/)[0]?.toLowerCase() ?? "";
     if (!/^[a-f0-9]{40}$/.test(expectedSha1)) {
@@ -367,7 +377,10 @@ export class ForgeServerAdapter implements ServerTypeAdapter {
   }
 }
 
-export function getServerAdapter(serverType: ServerType): ServerTypeAdapter {
+export function getServerAdapter(
+  serverType: ServerType,
+  options?: { loaderVersion?: string }
+): ServerTypeAdapter {
   switch (serverType) {
     case "vanilla":
       return new VanillaServerAdapter();
@@ -376,6 +389,6 @@ export function getServerAdapter(serverType: ServerType): ServerTypeAdapter {
     case "paper":
       return new PaperServerAdapter();
     case "forge":
-      return new ForgeServerAdapter();
+      return new ForgeServerAdapter({ loaderVersion: options?.loaderVersion });
   }
 }

@@ -32,6 +32,7 @@ const readinessSummaryEl = document.getElementById("readinessSummary");
 // Server setup (per-host local config)
 const loaderGrid = document.getElementById("loaderGrid");
 const mcVersionEl = document.getElementById("mcVersion");
+const loaderVersionEl = document.getElementById("loaderVersion");
 const memoryMinMbEl = document.getElementById("memoryMinMb");
 const memoryMaxMbEl = document.getElementById("memoryMaxMb");
 const maxCrashRestartsEl = document.getElementById("maxCrashRestarts");
@@ -442,6 +443,7 @@ addCustomPropBtn.addEventListener("click", () => {
 resetServerBtn.addEventListener("click", () => {
   setSelectedLoader("vanilla");
   mcVersionEl.value = "1.21.4";
+  loaderVersionEl.value = "";
   memoryMinMbEl.value = "1024";
   memoryMaxMbEl.value = "2048";
   maxCrashRestartsEl.value = "3";
@@ -455,6 +457,7 @@ saveServerBtn.addEventListener("click", async () => {
   await api.saveConfig({
     serverType: selectedServerType,
     mcVersion: mcVersionEl.value.trim() || "1.21.4",
+    loaderVersion: loaderVersionEl.value.trim(),
     memoryMinMb: Number(memoryMinMbEl.value) || 1024,
     memoryMaxMb: Number(memoryMaxMbEl.value) || 2048,
     maxCrashRestarts: Number(maxCrashRestartsEl.value) || 3,
@@ -846,6 +849,7 @@ async function init() {
   hostAddressEl.value = cfg.hostAddress || "";
   setSelectedLoader(cfg.serverType || "vanilla");
   mcVersionEl.value = cfg.mcVersion || "1.21.4";
+  loaderVersionEl.value = cfg.loaderVersion || "";
   memoryMinMbEl.value = String(cfg.memoryMinMb ?? 1024);
   memoryMaxMbEl.value = String(cfg.memoryMaxMb ?? 2048);
   maxCrashRestartsEl.value = String(cfg.maxCrashRestarts ?? 3);

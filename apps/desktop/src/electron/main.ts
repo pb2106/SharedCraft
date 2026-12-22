@@ -62,6 +62,7 @@ interface DesktopUserConfig {
   hostAddress: string;
   serverType: ServerType;
   mcVersion: string;
+  loaderVersion: string;
   memoryMinMb: number;
   memoryMaxMb: number;
   maxCrashRestarts: number;
@@ -79,6 +80,7 @@ const DEFAULT_CONFIG: DesktopUserConfig = {
   hostAddress: "",
   serverType: "vanilla",
   mcVersion: "1.21.4",
+  loaderVersion: "",
   memoryMinMb: 1024,
   memoryMaxMb: 2048,
   maxCrashRestarts: 3,
@@ -278,7 +280,9 @@ async function startSessionFlow(): Promise<unknown> {
 
   const session = new HostSessionManager({
     coordinator,
-    adapter: getServerAdapter(effectiveServerType),
+    adapter: getServerAdapter(effectiveServerType, {
+      loaderVersion: cfg.loaderVersion?.trim() || undefined,
+    }),
     mcVersion: effectiveMcVersion,
     hostAddress: effectiveHostAddress || `127.0.0.1:${DEFAULT_GATE_PORT}`,
     eulaAccepted: cfg.eulaAccepted,
@@ -509,6 +513,9 @@ function registerIpcHandlers(): void {
     }
     if (typeof partial.mcVersion === "string" && partial.mcVersion.trim()) {
       clean.mcVersion = partial.mcVersion.trim();
+    }
+    if (typeof partial.loaderVersion === "string") {
+      clean.loaderVersion = partial.loaderVersion.trim();
     }
     if (typeof partial.memoryMinMb === "number" && Number.isFinite(partial.memoryMinMb)) {
       clean.memoryMinMb = Math.min(32768, Math.max(512, Math.round(partial.memoryMinMb)));

@@ -254,14 +254,30 @@ Tokens are stored only as SHA-256 hashes and cannot be recovered. Sign into the 
 ### Do we need paid hosting or Microsoft/Mojang accounts?
 No. All players use offline accounts (`online-mode=false`), and identity is strictly enforced by SharedCraft's member tokens, single-use `30s` join tickets, case-sensitive Login Start verification, and offline-UUID `whitelist.json`.
 
+### If my friend owns/imported the world, how do I host the same world later?
+You don't need their world files or cloud storage login. As long as your admin enabled **`Can host`** for your account and you have `playit.gg` set up (targeting port `25565`):
+- If your friend already stopped hosting (**UNLOCKED**), open SharedCraft Desktop and click **Start / Join Session**—SharedCraft automatically pulls the latest world version and starts hosting on your PC.
+- If your friend is still hosting and clicks **Hand Over** while you're connected as a guest, your Desktop app automatically takes over hosting.
+
 ### Why can't I connect directly to the playit.gg address in Minecraft?
 By design! Direct connections bypass SharedCraft's single-use `SCT1` join ticket gate and are immediately dropped. Always connect Minecraft to **`127.0.0.1:25570`** while SharedCraft Desktop is running.
 
-### Common Errors
-- **`Cannot reach Coordinator at http://localhost:3000`**: Paste your deployed Vercel URL (`https://...vercel.app`) into **Coordinator URL** in the Desktop app and click **Save Settings** (or start `pnpm dev:web` if running locally).
-- **`HTTP 426 APP_VERSION_OUTDATED`**: Your desktop app is older than `MIN_APP_VERSION`. Download the latest installer from your admin.
+### Common Errors & Fixes
+- **`Cannot reach Coordinator at http://localhost:3000`**: Paste your deployed Vercel URL (`https://...vercel.app`) into **Coordinator URL** under **Connection & Tunnel** in the Desktop app and click **Save Connection Settings** (or start `pnpm dev:web` if running locally).
+- **`Google Drive OAuth is not configured` even after adding env vars on Vercel**:
+  1. Make sure `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are added with **Production** checked (`GOOGLE_REDIRECT_URI` is auto-detected from your Vercel domain and is optional).
+  2. **Trigger a Redeploy** in Vercel (**Deployments -> `...` -> Redeploy**)—Vercel does not load new env vars into an already-live deployment.
+  3. Confirm `https://YOUR-PROJECT.vercel.app/api/drive/oauth/callback` is listed under **Authorized redirect URIs** in Google Cloud Console, and use `https://YOUR-PROJECT.vercel.app/privacy` for the OAuth consent screen Privacy Policy URL.
 - **Google Drive token expired after 7 days**: Switch your Google Cloud OAuth consent screen from **Testing** to **In production**, then reconnect Drive from the Dashboard.
-- **Need to share logs for debugging?** Click **Export Logs** in the Desktop app—all tokens, tickets, and secrets are automatically redacted.
+- **`Cannot find module '@sharedcraft/shared'` when running from source**: On a fresh clone, run `pnpm --filter @sharedcraft/shared build && pnpm start:desktop` (the latest `pnpm start:desktop` script runs this automatically).
+- **`Cannot import as version 1: coordinator already has version v1`**: Your world is already uploaded in cloud storage—skip Import and click **Start / Join Session** directly.
+- **`Minecraft server exited before becoming ready (code=0)` (`Failed to load datapacks` / `Unknown registry key`)**: You are booting a modded world with Vanilla or the wrong Minecraft version. Open **Server Setup** in SharedCraft Desktop, select the matching engine (`Forge` / `Fabric` / `Paper`), set the exact Minecraft version, raise **Max RAM** (`4096`–`6144` MB for modpacks), and add the server `.jar` files in **Auto-Detected Mods (`mods/`)**.
+- **`Minecraft server exited before becoming ready (code=1)` (`MixinApplicatorStandard.apply` / `MixinApplyError`)**:
+  1. **Client-only mods in server `mods/`:** Remove client-only rendering/FPS/audio mods (such as `oculus`, `embeddium`, `iris`, `sodium`, `dynamic_fps`, `entityculling`, `immediatelyfast`, `simplytooltips`, `sound_physics_remastered`, `superior_ambience`) from the **server's** `mods/` folder in **Server Setup -> Auto-Detected Mods**. Players still keep those mods on their own Minecraft clients.
+  2. **Library mod vs. Forge version mismatch (e.g. `moonlight.mixins.json:FireBlockMixin`):** Update the affected library mod (like **Moonlight Lib**) in the server's `mods/` folder to its latest release for your Minecraft version so it matches Forge's recommended build.
+- **`playit` warning `local timestamp is over 10 seconds off`**: Sync your system clock (on Windows: **Settings -> Time & Language -> Date & time -> Sync now**) so `playit` authenticates without delay.
+- **`HTTP 426 APP_VERSION_OUTDATED`**: Your desktop app is older than `MIN_APP_VERSION`. Download the latest installer from your repo's **GitHub Releases**.
+- **Need to share logs for debugging?** Open **World & Logs** -> click **Export Logs** in the Desktop app—all tokens, tickets, and secrets are automatically redacted.
 
 ---
 
