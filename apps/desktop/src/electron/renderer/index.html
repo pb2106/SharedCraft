@@ -6,180 +6,894 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;"
     />
-    <title>SharedCraft</title>
+    <title>SharedCraft Desktop</title>
     <style>
+      :root {
+        --bg: #06090d;
+        --surface: #0c1117;
+        --surface-2: #121a23;
+        --surface-3: #18222e;
+        --border: rgba(255, 255, 255, 0.08);
+        --border-strong: rgba(255, 255, 255, 0.15);
+        --text: #f0f6fc;
+        --text-muted: #8b949e;
+        --accent: #10b981;
+        --accent-bright: #34d399;
+        --accent-dim: rgba(16, 185, 129, 0.14);
+        --amber: #f59e0b;
+        --amber-dim: rgba(245, 158, 11, 0.14);
+        --danger: #ef4444;
+        --danger-dim: rgba(239, 68, 68, 0.14);
+        --radius: 14px;
+        --radius-sm: 9px;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
       body {
         margin: 0;
-        font-family: system-ui, -apple-system, sans-serif;
-        background: #0b1116;
-        color: #e6edf3;
-        padding: 1.5rem;
+        padding: 0;
+        background-color: var(--bg);
+        background-image:
+          radial-gradient(ellipse 80% 50% at 50% -20%, rgba(16, 185, 129, 0.16), transparent),
+          radial-gradient(ellipse 50% 40% at 90% 10%, rgba(56, 189, 248, 0.06), transparent);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        min-height: 100vh;
       }
-      .card {
-        background: #131b23;
-        border: 1px solid #24303c;
-        border-radius: 12px;
-        padding: 1rem 1.25rem;
-        margin-bottom: 1rem;
+
+      code,
+      pre,
+      .mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       }
-      .row {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
+
+      a {
+        color: var(--accent-bright);
+        text-decoration: none;
+        cursor: pointer;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+
+      /* Custom scrollbar */
+      ::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.14);
+        border-radius: 99px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: rgba(255, 255, 255, 0.24);
+      }
+
+      /* Sticky Top Bar */
+      .sc-nav {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        background: rgba(6, 9, 13, 0.82);
+        backdrop-filter: blur(14px);
+        border-bottom: 1px solid var(--border);
+      }
+      .sc-nav-inner {
+        max-width: 1040px;
+        margin: 0 auto;
+        padding: 0.75rem 1.25rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+      }
+      .sc-brand {
+        display: flex;
+        align-items: center;
         gap: 0.75rem;
-        margin-bottom: 0.75rem;
       }
-      label {
-        display: block;
-        font-size: 0.85rem;
-        color: #9ba6b2;
-        margin-bottom: 0.25rem;
+      .sc-logo {
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        border: 1.5px solid var(--accent);
+        box-shadow: 0 0 18px rgba(16, 185, 129, 0.28);
+        object-fit: cover;
       }
-      input[type="text"],
-      input[type="password"] {
-        width: 100%;
-        box-sizing: border-box;
-        padding: 0.5rem 0.65rem;
-        border-radius: 6px;
-        border: 1px solid #303d4a;
-        background: #0b1116;
-        color: #e6edf3;
+
+      .sc-shell {
+        max-width: 1040px;
+        margin: 0 auto;
+        padding: 1.25rem 1.25rem 3rem;
       }
-      button {
-        padding: 0.55rem 1.1rem;
-        border-radius: 8px;
+
+      /* Cards */
+      .sc-card {
+        background: linear-gradient(180deg, rgba(18, 26, 35, 0.9), rgba(12, 17, 23, 0.95));
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 1.2rem 1.35rem;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.32);
+        margin-bottom: 1.1rem;
+      }
+      .sc-card-hover {
+        transition: border-color 0.18s ease, transform 0.18s ease;
+      }
+      .sc-card-hover:hover {
+        border-color: var(--border-strong);
+      }
+      .sc-card-title {
+        margin: 0;
+        font-size: 1.02rem;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+      .sc-card-sub {
+        margin: 0.2rem 0 0;
+        font-size: 0.82rem;
+        color: var(--text-muted);
+      }
+      .sc-card-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+        margin-bottom: 0.95rem;
+      }
+
+      /* Bento Grid */
+      .sc-bento {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 0.9rem;
+        margin-bottom: 1.1rem;
+      }
+      .sc-bento .sc-card {
+        margin-bottom: 0;
+        padding: 1rem 1.15rem;
+      }
+      .sc-stat-label {
+        font-size: 0.72rem;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--text-muted);
+        margin-bottom: 0.35rem;
+      }
+      .sc-stat-value {
+        font-size: 1.18rem;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+      .sc-stat-meta {
+        font-size: 0.78rem;
+        color: var(--text-muted);
+        margin-top: 0.3rem;
+      }
+
+      /* Tabs */
+      .sc-tabs {
+        display: inline-flex;
+        gap: 0.25rem;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 11px;
+        padding: 0.25rem;
+        margin-bottom: 1.25rem;
+        flex-wrap: wrap;
+      }
+      .sc-tab {
+        background: transparent;
+        color: var(--text-muted);
         border: none;
+        border-radius: 8px;
+        padding: 0.48rem 0.95rem;
+        font-size: 0.86rem;
         font-weight: 600;
         cursor: pointer;
+        transition: all 0.15s ease;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
       }
-      button:disabled {
-        opacity: 0.45;
+      .sc-tab:hover {
+        color: var(--text);
+      }
+      .sc-tab-active {
+        background: var(--surface-3);
+        color: var(--text);
+        box-shadow: inset 0 0 0 1px var(--border-strong);
+      }
+      .sc-panel {
+        display: none;
+      }
+      .sc-panel-active {
+        display: block;
+      }
+
+      /* Buttons */
+      .sc-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.45rem;
+        border-radius: var(--radius-sm);
+        padding: 0.52rem 1rem;
+        font-size: 0.86rem;
+        font-weight: 600;
+        cursor: pointer;
+        border: 1px solid transparent;
+        transition: all 0.15s ease;
+      }
+      .sc-btn:disabled {
+        opacity: 0.42;
         cursor: not-allowed;
       }
-      .btn-primary {
-        background: #22c55e;
-        color: #052e16;
+      .sc-btn-primary {
+        background: linear-gradient(180deg, #10b981, #059669);
+        color: #032116;
+        box-shadow: 0 2px 12px rgba(16, 185, 129, 0.28);
       }
-      .btn-danger {
-        background: #ef4444;
-        color: #fff;
+      .sc-btn-primary:hover:not(:disabled) {
+        filter: brightness(1.08);
       }
-      .btn-secondary {
-        background: #24303c;
-        color: #e6edf3;
+      .sc-btn-secondary {
+        background: var(--surface-2);
+        color: var(--text);
+        border-color: var(--border-strong);
       }
-      #logs {
-        background: #05080b;
-        border: 1px solid #1f2a35;
-        border-radius: 8px;
-        padding: 0.75rem;
-        height: 220px;
-        overflow-y: auto;
-        font-family: ui-monospace, monospace;
-        font-size: 0.8rem;
-        white-space: pre-wrap;
+      .sc-btn-secondary:hover:not(:disabled) {
+        background: var(--surface-3);
       }
-      a {
-        color: #4ade80;
+      .sc-btn-danger {
+        background: var(--danger-dim);
+        color: #fca5a5;
+        border-color: rgba(239, 68, 68, 0.35);
+      }
+      .sc-btn-danger:hover:not(:disabled) {
+        background: rgba(239, 68, 68, 0.24);
+      }
+      .sc-btn-sm {
+        padding: 0.34rem 0.72rem;
+        font-size: 0.79rem;
+      }
+
+      /* Inputs & Selects */
+      .sc-field label {
+        display: block;
+        font-size: 0.78rem;
+        color: var(--text-muted);
+        margin-bottom: 0.32rem;
+      }
+      .sc-input,
+      .sc-select {
+        width: 100%;
+        background: var(--bg);
+        color: var(--text);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-sm);
+        padding: 0.54rem 0.76rem;
+        font-size: 0.88rem;
+        outline: none;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      }
+      .sc-input:focus,
+      .sc-select:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+      }
+      .sc-grid-2 {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+        gap: 0.85rem;
+      }
+      .sc-grid-4 {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+        gap: 0.85rem;
+      }
+
+      /* Badges & Pulse */
+      .sc-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.38rem;
+        padding: 0.22rem 0.62rem;
+        border-radius: 999px;
+        font-size: 0.74rem;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      .sc-badge-green {
+        background: var(--accent-dim);
+        color: var(--accent-bright);
+        border: 1px solid rgba(16, 185, 129, 0.3);
+      }
+      .sc-badge-amber {
+        background: var(--amber-dim);
+        color: #fcd34d;
+        border: 1px solid rgba(245, 158, 11, 0.3);
+      }
+      .sc-badge-red {
+        background: var(--danger-dim);
+        color: #fca5a5;
+        border: 1px solid rgba(239, 68, 68, 0.3);
+      }
+      .sc-badge-neutral {
+        background: rgba(255, 255, 255, 0.06);
+        color: var(--text-muted);
+        border: 1px solid var(--border);
+      }
+      .sc-pulse {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--accent-bright);
+        box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.7);
+        animation: scPulse 2s infinite;
+      }
+      @keyframes scPulse {
+        0% {
+          box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.7);
+        }
+        70% {
+          box-shadow: 0 0 0 8px rgba(52, 211, 153, 0);
+        }
+        100% {
+          box-shadow: 0 0 0 0 rgba(52, 211, 153, 0);
+        }
+      }
+
+      /* Server Loader Cards */
+      .sc-loader-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 0.65rem;
+        margin-bottom: 1rem;
+      }
+      .sc-loader-card {
+        background: var(--bg);
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        padding: 0.75rem 0.9rem;
         cursor: pointer;
+        text-align: left;
+        color: var(--text);
+        transition: all 0.15s ease;
+      }
+      .sc-loader-card:hover {
+        border-color: var(--accent);
+      }
+      .sc-loader-card-active {
+        background: var(--accent-dim);
+        border-color: var(--accent);
+        box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.25);
+      }
+
+      /* Toggle Cards */
+      .sc-toggle-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+        gap: 0.55rem;
+      }
+      .sc-toggle-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        padding: 0.58rem 0.78rem;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: var(--surface-2);
+        cursor: pointer;
+        font-size: 0.84rem;
+        transition: border-color 0.15s ease, background 0.15s ease;
+      }
+      .sc-toggle-card.is-on {
+        border-color: rgba(16, 185, 129, 0.45);
+        background: rgba(16, 185, 129, 0.08);
+      }
+      .sc-toggle-card input[type="checkbox"] {
+        accent-color: var(--accent);
+        width: 15px;
+        height: 15px;
+        cursor: pointer;
+      }
+
+      /* Chips */
+      .sc-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        background: var(--surface-3);
+        border: 1px solid var(--border-strong);
+        border-radius: 999px;
+        padding: 0.28rem 0.7rem;
+        font-size: 0.8rem;
+      }
+      .sc-chip button {
+        background: none;
+        border: none;
+        color: var(--text-muted);
+        cursor: pointer;
+        padding: 0;
+        font-size: 0.95rem;
+        line-height: 1;
+      }
+      .sc-chip button:hover {
+        color: #fca5a5;
+      }
+
+      /* Readiness Rows */
+      .sc-check-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.58rem 0.8rem;
+        border-radius: 10px;
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        font-size: 0.84rem;
+      }
+      .sc-check-ok {
+        border-color: rgba(16, 185, 129, 0.35);
+      }
+      .sc-check-warn {
+        border-color: rgba(245, 158, 11, 0.42);
+      }
+      .sc-check-error {
+        border-color: rgba(239, 68, 68, 0.45);
+      }
+
+      /* Progress Bar */
+      .sc-progress-wrap {
+        display: none;
+        margin-top: 0.85rem;
+      }
+      .sc-progress-track {
+        height: 7px;
+        border-radius: 99px;
+        background: var(--surface-3);
+        overflow: hidden;
+        margin-top: 0.35rem;
+      }
+      .sc-progress-fill {
+        height: 100%;
+        width: 0%;
+        background: linear-gradient(90deg, #10b981, #34d399);
+        transition: width 0.25s ease;
+      }
+
+      /* Logs Terminal */
+      #logs {
+        background: #04070a;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 0.85rem;
+        height: 310px;
+        overflow-y: auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.79rem;
+        line-height: 1.5;
+        color: #c9d1d9;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+
+      /* Details Guide */
+      details {
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 0.6rem 0.85rem;
+        margin-bottom: 0.5rem;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+        font-size: 0.86rem;
+        color: var(--text);
+      }
+      details ol {
+        margin: 0.45rem 0 0.4rem 1.2rem;
+        color: #c9d1d9;
+        font-size: 0.83rem;
+        line-height: 1.55;
+      }
+      details pre {
+        background: #04070a;
+        border: 1px solid var(--border);
+        padding: 0.55rem 0.7rem;
+        border-radius: 8px;
+        overflow-x: auto;
+        font-size: 0.78rem;
+        margin: 0.45rem 0 0;
+      }
+
+      /* Toast */
+      .sc-toast {
+        position: fixed;
+        bottom: 1.25rem;
+        right: 1.25rem;
+        z-index: 80;
+        background: var(--surface-3);
+        border: 1px solid rgba(16, 185, 129, 0.45);
+        color: var(--text);
+        padding: 0.7rem 1.05rem;
+        border-radius: 10px;
+        box-shadow: 0 12px 35px rgba(0, 0, 0, 0.55);
+        font-size: 0.85rem;
+        display: none;
+        align-items: center;
+        gap: 0.55rem;
+        max-width: 390px;
+      }
+      .sc-toast.show {
+        display: flex;
+      }
+      .sc-toast-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--accent-bright);
+        flex-shrink: 0;
       }
     </style>
   </head>
   <body>
-    <h1 style="margin-top: 0">SharedCraft Desktop</h1>
+    <!-- Sticky Top Bar -->
+    <nav class="sc-nav">
+      <div class="sc-nav-inner">
+        <div class="sc-brand">
+          <img class="sc-logo" src="../../../assets/icon.jpg" alt="SharedCraft" />
+          <div>
+            <div style="display: flex; align-items: center; gap: 0.55rem">
+              <strong style="font-size: 1.04rem; letter-spacing: -0.01em">SharedCraft</strong>
+              <span id="navStatusBadge" class="sc-badge sc-badge-neutral">IDLE</span>
+            </div>
+            <div id="navSubtitle" style="font-size: 0.76rem; color: var(--text-muted)">
+              Desktop Host &amp; Client
+            </div>
+          </div>
+        </div>
 
-    <div class="card">
-      <div class="row">
-        <div>
-          <label for="coordinatorUrl">Coordinator URL</label>
-          <input id="coordinatorUrl" type="text" placeholder="https://your-app.vercel.app" />
-        </div>
-        <div>
-          <label for="memberToken">Member Token (saved locally)</label>
-          <input id="memberToken" type="password" placeholder="sc_..." />
-        </div>
-      </div>
-      <div class="row">
-        <div>
-          <label for="hostAddress">Your playit.gg Address</label>
-          <input id="hostAddress" type="text" placeholder="example.gl.joinmc.link" />
-        </div>
-        <div>
-          <label for="mcVersion">Minecraft Version</label>
-          <input id="mcVersion" type="text" placeholder="1.21.4" />
+        <div style="display: flex; align-items: center; gap: 0.55rem">
+          <span id="navAccountBadge" class="sc-badge sc-badge-neutral" style="display: none"></span>
+          <button id="checkReadyBtn" class="sc-btn sc-btn-secondary sc-btn-sm">Refresh</button>
         </div>
       </div>
-      <div style="display: flex; gap: 1.25rem; flex-wrap: wrap; margin-bottom: 0.75rem; font-size: 0.85rem">
-        <label style="display: inline-flex; align-items: center; gap: 0.4rem; color: #e6edf3; margin: 0; cursor: pointer">
-          <input id="autoStartPlayitCheck" type="checkbox" checked />
-          Auto-run installed <code>playit</code> agent when hosting
-        </label>
-        <label style="display: inline-flex; align-items: center; gap: 0.4rem; color: #e6edf3; margin: 0; cursor: pointer">
-          <input id="bgMirrorSyncCheck" type="checkbox" checked />
-          Auto-sync hosted world to local files while playing as guest
-        </label>
-      </div>
-      <div style="display: flex; gap: 0.6rem; flex-wrap: wrap">
-        <button id="saveBtn" class="btn-secondary">Save Settings</button>
-        <button id="checkReadyBtn" class="btn-secondary">Check Readiness &amp; Compatibility</button>
-        <button id="syncMirrorBtn" class="btn-secondary">Sync Local World Now</button>
-      </div>
-    </div>
+    </nav>
 
-    <div class="card">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem">
-        <label style="margin: 0; color: #e6edf3; font-weight: 600">Pre-Flight Readiness &amp; Compatibility</label>
-        <span id="readinessSummary" style="font-size: 0.8rem; color: #9ba6b2">Checking...</span>
+    <main class="sc-shell">
+      <!-- Navigation Tabs -->
+      <div class="sc-tabs" role="tablist">
+        <button class="sc-tab sc-tab-active" data-tab="session" role="tab">Session</button>
+        <button class="sc-tab" data-tab="server" role="tab">Server Setup</button>
+        <button class="sc-tab" data-tab="connection" role="tab">Connection &amp; Tunnel</button>
+        <button class="sc-tab" data-tab="logs" role="tab">World &amp; Logs</button>
       </div>
-      <div id="readinessList" style="display: grid; gap: 0.4rem; font-size: 0.84rem"></div>
-    </div>
 
-    <div class="card">
-      <label style="display: flex; align-items: center; gap: 0.5rem; color: #e6edf3; font-size: 0.95rem">
-        <input id="eulaCheck" type="checkbox" />
-        <span>
-          I have read and accept the
-          <a id="eulaLink" href="#">Mojang Minecraft EULA (aka.ms/MinecraftEULA)</a>
-        </span>
-      </label>
-      <div style="margin-top: 0.9rem; display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap">
-        <button id="startBtn" class="btn-primary" disabled>Start / Join Session</button>
-        <button id="handoverBtn" class="btn-secondary" disabled>Hand Over</button>
-        <button id="endBtn" class="btn-danger" disabled>End Session for Everyone</button>
-        <span id="statusText" style="color: #9ba6b2; font-size: 0.9rem">Idle — connect Minecraft to <code>127.0.0.1:25570</code> once active</span>
-      </div>
-    </div>
-
-    <div class="card">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem; flex-wrap: wrap; gap: 0.5rem">
-        <div>
-          <label style="margin: 0; color: #e6edf3; font-weight: 600">playit.gg Host Tunnel (<span id="osLabel">...</span> — target port <code>25565</code>)</label>
-          <div id="playitAgentStatus" style="font-size: 0.82rem; color: #9ba6b2; margin-top: 0.15rem">Detecting local playit binary...</div>
+      <!-- TAB 1: SESSION -->
+      <section id="tab-session" class="sc-panel sc-panel-active">
+        <!-- Bento Summary Strip -->
+        <div class="sc-bento">
+          <div class="sc-card sc-card-hover">
+            <div class="sc-stat-label">Local Host Engine</div>
+            <div id="bentoEngine" class="sc-stat-value">VANILLA 1.21.4</div>
+            <div id="bentoEngineMeta" class="sc-stat-meta">1024–2048 MB RAM · Per-host config</div>
+          </div>
+          <div class="sc-card sc-card-hover">
+            <div class="sc-stat-label">Local World Sync</div>
+            <div id="bentoWorld" class="sc-stat-value">—</div>
+            <div id="bentoWorldMeta" class="sc-stat-meta">Checking cloud version...</div>
+          </div>
+          <div class="sc-card sc-card-hover">
+            <div class="sc-stat-label">playit.gg Tunnel</div>
+            <div id="bentoPlayit" class="sc-stat-value">Detecting...</div>
+            <div id="bentoPlayitMeta" class="sc-stat-meta">Target port 25565</div>
+          </div>
         </div>
-        <div style="display: flex; gap: 0.5rem; align-items: center">
-          <button id="playitToggleBtn" class="btn-secondary" style="padding: 0.4rem 0.8rem; font-size: 0.82rem">Start playit Agent</button>
-          <a id="playitDownloadLink" href="#" style="font-size: 0.84rem">playit.gg/download</a>
+
+        <!-- Session Control Hero Card -->
+        <div class="sc-card">
+          <div class="sc-card-header">
+            <div>
+              <h2 class="sc-card-title">Play &amp; Host Session</h2>
+              <p id="statusText" class="sc-card-sub">
+                Idle — connect Minecraft Java to <code>127.0.0.1:25570</code> once active.
+              </p>
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.45rem; background: var(--bg); border: 1px solid var(--border); padding: 0.35rem 0.65rem; border-radius: 9px">
+              <code style="font-size: 0.88rem; font-weight: 700; color: var(--accent-bright)">127.0.0.1:25570</code>
+              <button id="copyAddrBtn" class="sc-btn sc-btn-secondary sc-btn-sm">Copy</button>
+            </div>
+          </div>
+
+          <label style="display: inline-flex; align-items: center; gap: 0.55rem; font-size: 0.88rem; cursor: pointer; margin-bottom: 1rem">
+            <input id="eulaCheck" type="checkbox" style="accent-color: var(--accent); width: 16px; height: 16px" />
+            <span>
+              I have read and accept the
+              <a id="eulaLink" href="#">Mojang Minecraft EULA (aka.ms/MinecraftEULA)</a>
+            </span>
+          </label>
+
+          <div style="display: flex; gap: 0.65rem; flex-wrap: wrap; align-items: center">
+            <button id="startBtn" class="sc-btn sc-btn-primary" disabled>Start / Join Session</button>
+            <button id="handoverBtn" class="sc-btn sc-btn-secondary" disabled>Hand Over</button>
+            <button id="endBtn" class="sc-btn sc-btn-danger" disabled>End Session for Everyone</button>
+          </div>
+
+          <div id="progressWrap" class="sc-progress-wrap">
+            <div style="display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--text-muted)">
+              <span id="progressStage" style="text-transform: capitalize">Syncing...</span>
+              <span id="progressPct" class="mono">0%</span>
+            </div>
+            <div class="sc-progress-track">
+              <div id="progressFill" class="sc-progress-fill"></div>
+            </div>
+          </div>
         </div>
-      </div>
-      <div id="playitClaimWrap" style="display: none; margin-bottom: 0.5rem; font-size: 0.84rem">
-        First-time agent link: <a id="playitClaimLink" href="#">Open claim URL in browser</a>
-      </div>
-      <div id="playitGuide" style="font-size: 0.85rem; color: #c9d1d9"></div>
-    </div>
 
-    <div class="card">
-      <label style="margin-bottom: 0.4rem">Import Single-Player World (as Version 1)</label>
-      <div style="display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap">
-        <input id="importOwnerName" type="text" placeholder="Owner Minecraft Username (case-sensitive)" style="max-width: 300px" />
-        <button id="importBtn" class="btn-secondary">Select World Folder &amp; Import as v1</button>
-      </div>
-    </div>
+        <!-- Pre-Flight Readiness -->
+        <div class="sc-card">
+          <div class="sc-card-header">
+            <div>
+              <h2 class="sc-card-title">Pre-Flight Readiness &amp; Compatibility</h2>
+              <p class="sc-card-sub">Live checks for your account, whitelist, local engine, storage, and tunnel.</p>
+            </div>
+            <span id="readinessSummary" class="sc-badge sc-badge-neutral">Checking...</span>
+          </div>
+          <div id="readinessList" style="display: grid; gap: 0.5rem"></div>
+        </div>
+      </section>
 
-    <div class="card">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.45rem">
-        <label style="margin: 0">Server, Gate &amp; Sync Logs (secrets redacted)</label>
-        <button id="exportLogsBtn" class="btn-secondary" style="padding: 0.3rem 0.7rem; font-size: 0.8rem">Export Logs</button>
-      </div>
-      <div id="logs"></div>
+      <!-- TAB 2: SERVER SETUP (PER-HOST LOCAL CONFIG) -->
+      <section id="tab-server" class="sc-panel">
+        <div class="sc-card">
+          <div class="sc-card-header">
+            <div>
+              <h2 class="sc-card-title">Server Engine &amp; Version</h2>
+              <p class="sc-card-sub">
+                Saved locally on your PC and applied whenever <strong>you</strong> host a session.
+              </p>
+            </div>
+            <span class="sc-badge sc-badge-green">Per-host local config</span>
+          </div>
+
+          <div class="sc-loader-grid" id="loaderGrid">
+            <button type="button" class="sc-loader-card sc-loader-card-active" data-loader="vanilla">
+              <div style="font-weight: 700; font-size: 0.94rem">Vanilla</div>
+              <div style="font-size: 0.77rem; color: var(--text-muted); margin-top: 0.2rem">Official Mojang server</div>
+            </button>
+            <button type="button" class="sc-loader-card" data-loader="fabric">
+              <div style="font-weight: 700; font-size: 0.94rem">Fabric</div>
+              <div style="font-size: 0.77rem; color: var(--text-muted); margin-top: 0.2rem">Lightweight mod loader</div>
+            </button>
+            <button type="button" class="sc-loader-card" data-loader="paper">
+              <div style="font-weight: 700; font-size: 0.94rem">Paper</div>
+              <div style="font-size: 0.77rem; color: var(--text-muted); margin-top: 0.2rem">High-perf plugins</div>
+            </button>
+            <button type="button" class="sc-loader-card" data-loader="forge">
+              <div style="font-weight: 700; font-size: 0.94rem">Forge</div>
+              <div style="font-size: 0.77rem; color: var(--text-muted); margin-top: 0.2rem">Classic modpacks</div>
+            </button>
+          </div>
+
+          <div class="sc-grid-4">
+            <div class="sc-field">
+              <label for="mcVersion">Minecraft Version</label>
+              <input id="mcVersion" class="sc-input mono" type="text" placeholder="1.21.4" />
+            </div>
+            <div class="sc-field">
+              <label for="memoryMinMb">Min RAM (-Xms, MB)</label>
+              <input id="memoryMinMb" class="sc-input mono" type="number" min="512" max="32768" step="256" value="1024" />
+            </div>
+            <div class="sc-field">
+              <label for="memoryMaxMb">Max RAM (-Xmx, MB)</label>
+              <input id="memoryMaxMb" class="sc-input mono" type="number" min="512" max="65536" step="256" value="2048" />
+            </div>
+            <div class="sc-field">
+              <label for="maxCrashRestarts">Crash Auto-Restarts (0–5)</label>
+              <input id="maxCrashRestarts" class="sc-input mono" type="number" min="0" max="5" value="3" />
+            </div>
+          </div>
+        </div>
+
+        <div class="sc-card">
+          <div class="sc-card-header">
+            <div>
+              <h2 class="sc-card-title">World &amp; Gameplay (server.properties)</h2>
+              <p class="sc-card-sub">
+                Applied to your local server when hosting. Security keys (<code>online-mode</code>, <code>white-list</code>, <code>server-ip</code>, <code>server-port</code>) stay locked.
+              </p>
+            </div>
+            <span class="sc-badge sc-badge-neutral">Local host properties</span>
+          </div>
+
+          <div class="sc-grid-4" style="margin-bottom: 1rem">
+            <div class="sc-field" style="grid-column: span 2">
+              <label for="prop-motd">Server MOTD</label>
+              <input id="prop-motd" class="sc-input" type="text" placeholder="SharedCraft World" />
+            </div>
+            <div class="sc-field">
+              <label for="prop-difficulty">Difficulty</label>
+              <select id="prop-difficulty" class="sc-select">
+                <option value="peaceful">Peaceful</option>
+                <option value="easy">Easy</option>
+                <option value="normal">Normal</option>
+                <option value="hard">Hard</option>
+              </select>
+            </div>
+            <div class="sc-field">
+              <label for="prop-gamemode">Default Gamemode</label>
+              <select id="prop-gamemode" class="sc-select">
+                <option value="survival">Survival</option>
+                <option value="creative">Creative</option>
+                <option value="adventure">Adventure</option>
+                <option value="spectator">Spectator</option>
+              </select>
+            </div>
+            <div class="sc-field">
+              <label for="prop-max-players">Max Players</label>
+              <input id="prop-max-players" class="sc-input mono" type="number" min="1" max="100" value="10" />
+            </div>
+            <div class="sc-field">
+              <label for="prop-view-distance">View Distance (4–32)</label>
+              <input id="prop-view-distance" class="sc-input mono" type="number" min="4" max="32" value="10" />
+            </div>
+            <div class="sc-field">
+              <label for="prop-simulation-distance">Simulation Distance (4–32)</label>
+              <input id="prop-simulation-distance" class="sc-input mono" type="number" min="4" max="32" value="10" />
+            </div>
+            <div class="sc-field">
+              <label for="prop-spawn-protection">Spawn Protection (blocks)</label>
+              <input id="prop-spawn-protection" class="sc-input mono" type="number" min="0" max="64" value="0" />
+            </div>
+            <div class="sc-field" style="grid-column: span 2">
+              <label for="prop-level-seed">Level Seed (new worlds only)</label>
+              <input id="prop-level-seed" class="sc-input mono" type="text" placeholder="Random if blank" />
+            </div>
+          </div>
+
+          <div class="sc-toggle-grid" id="propToggles" style="margin-bottom: 1.1rem"></div>
+
+          <!-- Custom server.properties -->
+          <div style="border-top: 1px solid var(--border); padding-top: 1rem">
+            <div style="font-size: 0.82rem; font-weight: 600; margin-bottom: 0.5rem">
+              Custom <code>server.properties</code> Overrides
+            </div>
+            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.7rem">
+              <input id="customPropKey" class="sc-input mono" style="flex: 1 1 200px" placeholder="Property key (e.g. entity-broadcast-range-percentage)" />
+              <input id="customPropVal" class="sc-input mono" style="flex: 1 1 140px" placeholder="Value (e.g. 100)" />
+              <button id="addCustomPropBtn" type="button" class="sc-btn sc-btn-secondary">+ Add Property</button>
+            </div>
+            <div id="customPropsList" style="display: flex; gap: 0.45rem; flex-wrap: wrap"></div>
+          </div>
+
+          <div style="margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 0.6rem; flex-wrap: wrap">
+            <button id="resetServerBtn" type="button" class="sc-btn sc-btn-secondary">Reset Defaults</button>
+            <button id="saveServerBtn" type="button" class="sc-btn sc-btn-primary">Save Server Setup</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: CONNECTION & TUNNEL -->
+      <section id="tab-connection" class="sc-panel">
+        <div class="sc-card">
+          <div class="sc-card-header">
+            <div>
+              <h2 class="sc-card-title">Coordinator &amp; Member Account</h2>
+              <p class="sc-card-sub">Connect to your friend group&apos;s SharedCraft Coordinator URL and personal token.</p>
+            </div>
+          </div>
+
+          <div class="sc-grid-2" style="margin-bottom: 0.9rem">
+            <div class="sc-field">
+              <label for="coordinatorUrl">Coordinator URL</label>
+              <input id="coordinatorUrl" class="sc-input" type="text" placeholder="https://your-group.vercel.app" />
+            </div>
+            <div class="sc-field">
+              <label for="memberToken">Member Token (stored locally)</label>
+              <div style="position: relative">
+                <input id="memberToken" class="sc-input mono" type="password" placeholder="sc_..." style="padding-right: 4rem" />
+                <button
+                  id="toggleTokenBtn"
+                  type="button"
+                  style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: transparent; border: none; color: var(--text-muted); font-size: 0.76rem; cursor: pointer"
+                >
+                  Show
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="sc-grid-2" style="margin-bottom: 1rem">
+            <label class="sc-toggle-card is-on" id="autoStartPlayitLabel">
+              <span>Auto-run installed <code>playit</code> agent when hosting</span>
+              <input id="autoStartPlayitCheck" type="checkbox" checked />
+            </label>
+            <label class="sc-toggle-card is-on" id="bgMirrorSyncLabel">
+              <span>Auto-sync world locally while playing as guest</span>
+              <input id="bgMirrorSyncCheck" type="checkbox" checked />
+            </label>
+          </div>
+
+          <div style="display: flex; justify-content: flex-end">
+            <button id="saveBtn" class="sc-btn sc-btn-primary">Save Connection Settings</button>
+          </div>
+        </div>
+
+        <div class="sc-card">
+          <div class="sc-card-header">
+            <div>
+              <h2 class="sc-card-title">playit.gg Host Tunnel (<span id="osLabel">...</span>)</h2>
+              <p id="playitAgentStatus" class="sc-card-sub">Detecting local playit binary...</p>
+            </div>
+            <div style="display: flex; gap: 0.55rem; align-items: center; flex-wrap: wrap">
+              <button id="playitToggleBtn" class="sc-btn sc-btn-secondary sc-btn-sm">Start playit Agent</button>
+              <a id="playitDownloadLink" href="#" class="sc-btn sc-btn-secondary sc-btn-sm" style="text-decoration: none">playit.gg/download</a>
+            </div>
+          </div>
+
+          <div class="sc-field" style="max-width: 460px; margin-bottom: 0.85rem">
+            <label for="hostAddress">Your playit.gg Address (target port <code>25565</code>)</label>
+            <input id="hostAddress" class="sc-input mono" type="text" placeholder="example.gl.joinmc.link" />
+          </div>
+
+          <div id="playitClaimWrap" style="display: none; margin-bottom: 0.8rem; padding: 0.6rem 0.8rem; border-radius: 9px; background: var(--amber-dim); border: 1px solid rgba(245, 158, 11, 0.35); font-size: 0.83rem">
+            First-time agent claim link: <a id="playitClaimLink" href="#">Open claim URL in browser</a>
+          </div>
+
+          <div id="playitGuide"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: WORLD & LOGS -->
+      <section id="tab-logs" class="sc-panel">
+        <div class="sc-card">
+          <div class="sc-card-header">
+            <div>
+              <h2 class="sc-card-title">World Sync &amp; Single-Player Import</h2>
+              <p class="sc-card-sub">Pull the latest world locally for instant takeover, or import an existing single-player save as v1.</p>
+            </div>
+            <button id="syncMirrorBtn" class="sc-btn sc-btn-secondary sc-btn-sm">Sync Local World Now</button>
+          </div>
+
+          <div style="display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap">
+            <input id="importOwnerName" class="sc-input" type="text" placeholder="Owner Minecraft Username (case-sensitive)" style="max-width: 310px" />
+            <button id="importBtn" class="sc-btn sc-btn-primary">Select World Folder &amp; Import as v1</button>
+          </div>
+        </div>
+
+        <div class="sc-card">
+          <div class="sc-card-header">
+            <div>
+              <h2 class="sc-card-title">Server, Gate &amp; Sync Logs</h2>
+              <p class="sc-card-sub">Live output with tokens and tickets automatically redacted.</p>
+            </div>
+            <div style="display: flex; gap: 0.5rem">
+              <button id="clearLogsBtn" class="sc-btn sc-btn-secondary sc-btn-sm">Clear</button>
+              <button id="exportLogsBtn" class="sc-btn sc-btn-secondary sc-btn-sm">Export Logs</button>
+            </div>
+          </div>
+          <div id="logs"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Floating Toast -->
+    <div id="toast" class="sc-toast">
+      <span id="toastDot" class="sc-toast-dot"></span>
+      <span id="toastText"></span>
     </div>
 
     <script src="./renderer.js"></script>

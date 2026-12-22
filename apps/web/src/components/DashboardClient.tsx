@@ -1,10 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import type {
   DashboardOverviewResponse,
   PublicMember,
-  ServerType,
   Settings,
 } from "@sharedcraft/shared";
 
@@ -29,13 +29,6 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-const LOADER_META: Array<{ id: ServerType; label: string; desc: string }> = [
-  { id: "vanilla", label: "Vanilla", desc: "Official Mojang server" },
-  { id: "fabric", label: "Fabric", desc: "Lightweight mod loader" },
-  { id: "paper", label: "Paper", desc: "High-perf plugins" },
-  { id: "forge", label: "Forge", desc: "Classic modpacks" },
-];
-
 export default function DashboardClient() {
   const [tokenInput, setTokenInput] = useState("");
   const [showToken, setShowToken] = useState(false);
@@ -59,68 +52,9 @@ export default function DashboardClient() {
   const [newCanHost, setNewCanHost] = useState(true);
   const [settingsDraft, setSettingsDraft] = useState<Settings | null>(null);
   const [whitelistInput, setWhitelistInput] = useState("");
-  const [customPropKey, setCustomPropKey] = useState("");
-  const [customPropVal, setCustomPropVal] = useState("");
   const [modName, setModName] = useState("");
   const [modSha256, setModSha256] = useState("");
   const [modUrl, setModUrl] = useState("");
-
-  const LOCKED_PROPS = new Set([
-    "server-ip",
-    "server-port",
-    "online-mode",
-    "white-list",
-    "enforce-whitelist",
-  ]);
-  const STANDARD_PROPS = new Set([
-    "motd",
-    "difficulty",
-    "gamemode",
-    "max-players",
-    "view-distance",
-    "simulation-distance",
-    "level-seed",
-    "spawn-protection",
-    "pvp",
-    "hardcore",
-    "allow-nether",
-    "allow-flight",
-    "enable-command-block",
-    "force-gamemode",
-    "spawn-monsters",
-    "spawn-animals",
-    "spawn-npcs",
-    "generate-structures",
-  ]);
-
-  function getProp(key: string, fallback: string): string {
-    return settingsDraft?.serverProperties?.[key] ?? fallback;
-  }
-
-  function setProp(key: string, value: string) {
-    if (!settingsDraft) return;
-    const next = { ...(settingsDraft.serverProperties ?? {}) };
-    if (value === "") {
-      delete next[key];
-    } else {
-      next[key] = value;
-    }
-    setSettingsDraft({ ...settingsDraft, serverProperties: next });
-  }
-
-  function addCustomProp() {
-    if (!settingsDraft) return;
-    const key = customPropKey.trim();
-    const val = customPropVal.trim();
-    if (!key) return;
-    if (LOCKED_PROPS.has(key.toLowerCase())) {
-      showToast(`"${key}" is security-enforced by SharedCraft and cannot be overridden`, "err");
-      return;
-    }
-    setProp(key, val);
-    setCustomPropKey("");
-    setCustomPropVal("");
-  }
 
   function addModEntry() {
     if (!settingsDraft) return;
@@ -492,6 +426,11 @@ export default function DashboardClient() {
             <span className="sc-badge sc-badge-neutral">SHA-256 Auth</span>
             <span className="sc-badge sc-badge-neutral">CSRF Protected</span>
           </div>
+          <div style={{ marginTop: "0.85rem", textAlign: "center", fontSize: "0.78rem" }}>
+            <Link href="/privacy" style={{ color: "var(--text-muted)", textDecoration: "underline" }}>
+              Privacy Policy
+            </Link>
+          </div>
         </div>
       </main>
     );
@@ -526,7 +465,7 @@ export default function DashboardClient() {
                 )}
               </div>
               <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
-                {overview.settings.serverType.toUpperCase()} {overview.settings.mcVersion}
+                World Coordinator{overview.latest ? ` · v${overview.latest.version}` : ""}
               </div>
             </div>
           </div>
@@ -605,7 +544,7 @@ export default function DashboardClient() {
                 className={`sc-tab ${activeTab === "settings" ? "sc-tab-active" : ""}`}
                 onClick={() => setActiveTab("settings")}
               >
-                Settings &amp; Whitelist
+                Whitelist &amp; Sync
               </button>
               <button
                 className={`sc-tab ${activeTab === "members" ? "sc-tab-active" : ""}`}
@@ -812,7 +751,7 @@ export default function DashboardClient() {
                   );
                 })()}
 
-                {/* 2. Client Version & Loader Compatibility */}
+                {/* 2. Per-Host Server Configuration */}
                 <div
                   style={{
                     padding: "0.7rem 0.85rem",
@@ -822,12 +761,14 @@ export default function DashboardClient() {
                   }}
                 >
                   <strong style={{ fontSize: "0.86rem", color: "var(--accent-bright)" }}>
-                    ✓ Minecraft {overview.settings.mcVersion} ({overview.settings.serverType})
+                    ✓ Per-Host Engine &amp; Version
                   </strong>
                   <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "0.25rem" }}>
-                    {overview.settings.serverType === "fabric" || overview.settings.serverType === "forge"
-                      ? `Client must run ${overview.settings.serverType.toUpperCase()} ${overview.settings.mcVersion} with ${overview.settings.mods.length} matching mod(s).`
-                      : `Standard Vanilla Minecraft ${overview.settings.mcVersion} client works (${overview.settings.serverType} server).`}
+                    Server engine, Minecraft version, RAM, and <code>server.properties</code> are configured
+                    per-host in the SharedCraft Desktop app.
+                    {overview.settings.mods.length > 0
+                      ? ` (${overview.settings.mods.length} shared mod(s) listed.)`
+                      : ""}
                   </div>
                 </div>
 
@@ -962,328 +903,48 @@ export default function DashboardClient() {
           </div>
         )}
 
-        {/* TAB 3: SETTINGS & LIVE WHITELIST (ADMIN) */}
+        {/* TAB 3: WHITELIST & SYNC (ADMIN) */}
         {activeTab === "settings" && isAdmin && settingsDraft && (
           <form onSubmit={handleSaveSettings} style={{ display: "grid", gap: "1.25rem" }}>
             <div className="sc-card">
-              <h2 style={{ margin: "0 0 0.85rem", fontSize: "1.05rem" }}>Server Engine &amp; Version</h2>
-              <div className="sc-loader-grid" style={{ marginBottom: "1rem" }}>
-                {LOADER_META.map((loader) => (
-                  <button
-                    key={loader.id}
-                    type="button"
-                    className={`sc-loader-card ${settingsDraft.serverType === loader.id ? "sc-loader-card-active" : ""}`}
-                    onClick={() => setSettingsDraft({ ...settingsDraft, serverType: loader.id })}
-                  >
-                    <div style={{ fontWeight: 700, fontSize: "0.95rem" }}>{loader.label}</div>
-                    <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: "0.2rem" }}>
-                      {loader.desc}
-                    </div>
-                  </button>
-                ))}
-              </div>
-
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "0.9rem" }}>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.35rem" }}>
-                    Minecraft Version
-                  </label>
-                  <input
-                    className="sc-input mono"
-                    value={settingsDraft.mcVersion}
-                    onChange={(e) => setSettingsDraft({ ...settingsDraft, mcVersion: e.target.value })}
-                    placeholder="e.g. 1.21.4"
-                  />
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.35rem" }}>
-                    Checkpoint Interval (60–3600s)
-                  </label>
-                  <input
-                    className="sc-input mono"
-                    type="number"
-                    min={60}
-                    max={3600}
-                    value={settingsDraft.checkpointIntervalSec}
-                    onChange={(e) =>
-                      setSettingsDraft({
-                        ...settingsDraft,
-                        checkpointIntervalSec: Number(e.target.value),
-                      })
-                    }
-                  />
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.35rem" }}>
-                    Min RAM (-Xms, MB)
-                  </label>
-                  <input
-                    className="sc-input mono"
-                    type="number"
-                    min={512}
-                    max={32768}
-                    step={256}
-                    value={settingsDraft.memoryMinMb ?? 1024}
-                    onChange={(e) =>
-                      setSettingsDraft({
-                        ...settingsDraft,
-                        memoryMinMb: Number(e.target.value),
-                      })
-                    }
-                  />
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.35rem" }}>
-                    Max RAM (-Xmx, MB)
-                  </label>
-                  <input
-                    className="sc-input mono"
-                    type="number"
-                    min={512}
-                    max={65536}
-                    step={256}
-                    value={settingsDraft.memoryMaxMb ?? 2048}
-                    onChange={(e) =>
-                      setSettingsDraft({
-                        ...settingsDraft,
-                        memoryMaxMb: Number(e.target.value),
-                      })
-                    }
-                  />
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.35rem" }}>
-                    Crash Auto-Restart Limit (0–5)
-                  </label>
-                  <input
-                    className="sc-input mono"
-                    type="number"
-                    min={0}
-                    max={5}
-                    value={settingsDraft.maxCrashRestarts ?? 3}
-                    onChange={(e) =>
-                      setSettingsDraft({
-                        ...settingsDraft,
-                        maxCrashRestarts: Number(e.target.value),
-                      })
-                    }
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* World & Gameplay (server.properties) */}
-            <div className="sc-card" style={{ marginBottom: "1.25rem" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.85rem", flexWrap: "wrap", gap: "0.5rem" }}>
                 <div>
-                  <h2 style={{ margin: 0, fontSize: "1.05rem" }}>World &amp; Gameplay (server.properties)</h2>
+                  <h2 style={{ margin: 0, fontSize: "1.05rem" }}>World Sync &amp; Hosting Policy</h2>
                   <p style={{ margin: "0.2rem 0 0", fontSize: "0.84rem", color: "var(--text-muted)" }}>
-                    Applied automatically whenever any host starts the server. Security keys (<code>online-mode</code>, <code>white-list</code>, <code>server-ip</code>, <code>server-port</code>) remain locked by SharedCraft.
+                    Server engine (Vanilla / Fabric / Paper / Forge), Minecraft version, RAM, and{" "}
+                    <code>server.properties</code> are configured per-host in each member&apos;s SharedCraft Desktop app.
                   </p>
                 </div>
-                <span className="sc-badge sc-badge-neutral">Auto-synced to hosts</span>
+                <span className="sc-badge sc-badge-neutral">Per-host desktop config</span>
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "0.9rem", marginBottom: "1.1rem" }}>
-                <div style={{ gridColumn: "span 2" }}>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.35rem" }}>
-                    Server MOTD (shown in Minecraft Multiplayer list)
-                  </label>
-                  <input
-                    className="sc-input"
-                    value={getProp("motd", "SharedCraft World")}
-                    onChange={(e) => setProp("motd", e.target.value)}
-                    placeholder="SharedCraft World"
-                  />
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.35rem" }}>
-                    Difficulty
-                  </label>
-                  <select
-                    className="sc-select"
-                    value={getProp("difficulty", "normal")}
-                    onChange={(e) => setProp("difficulty", e.target.value)}
-                  >
-                    <option value="peaceful">Peaceful</option>
-                    <option value="easy">Easy</option>
-                    <option value="normal">Normal</option>
-                    <option value="hard">Hard</option>
-                  </select>
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.35rem" }}>
-                    Default Gamemode
-                  </label>
-                  <select
-                    className="sc-select"
-                    value={getProp("gamemode", "survival")}
-                    onChange={(e) => setProp("gamemode", e.target.value)}
-                  >
-                    <option value="survival">Survival</option>
-                    <option value="creative">Creative</option>
-                    <option value="adventure">Adventure</option>
-                    <option value="spectator">Spectator</option>
-                  </select>
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.35rem" }}>
-                    Max Players
-                  </label>
-                  <input
-                    className="sc-input mono"
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={getProp("max-players", "10")}
-                    onChange={(e) => setProp("max-players", e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.35rem" }}>
-                    View Distance (chunks, 4–32)
-                  </label>
-                  <input
-                    className="sc-input mono"
-                    type="number"
-                    min={4}
-                    max={32}
-                    value={getProp("view-distance", "10")}
-                    onChange={(e) => setProp("view-distance", e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.35rem" }}>
-                    Simulation Distance (chunks, 4–32)
-                  </label>
-                  <input
-                    className="sc-input mono"
-                    type="number"
-                    min={4}
-                    max={32}
-                    value={getProp("simulation-distance", "10")}
-                    onChange={(e) => setProp("simulation-distance", e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.35rem" }}>
-                    Spawn Protection Radius (blocks)
-                  </label>
-                  <input
-                    className="sc-input mono"
-                    type="number"
-                    min={0}
-                    max={64}
-                    value={getProp("spawn-protection", "0")}
-                    onChange={(e) => setProp("spawn-protection", e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.35rem" }}>
-                    Level Seed (for new worlds)
-                  </label>
-                  <input
-                    className="sc-input mono"
-                    value={getProp("level-seed", "")}
-                    onChange={(e) => setProp("level-seed", e.target.value)}
-                    placeholder="Random if blank"
-                  />
-                </div>
-              </div>
-
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
-                  gap: "0.6rem",
-                  marginBottom: "1.15rem",
-                }}
-              >
-                {[
-                  { key: "pvp", label: "PvP Combat", def: "true" },
-                  { key: "hardcore", label: "Hardcore Mode", def: "false" },
-                  { key: "allow-nether", label: "Allow Nether", def: "true" },
-                  { key: "allow-flight", label: "Allow Flight", def: "false" },
-                  { key: "enable-command-block", label: "Command Blocks", def: "false" },
-                  { key: "force-gamemode", label: "Force Gamemode", def: "false" },
-                  { key: "spawn-monsters", label: "Spawn Monsters", def: "true" },
-                  { key: "spawn-animals", label: "Spawn Animals", def: "true" },
-                  { key: "spawn-npcs", label: "Spawn Villagers / NPCs", def: "true" },
-                  { key: "generate-structures", label: "Generate Structures", def: "true" },
-                ].map((toggle) => {
-                  const checked = getProp(toggle.key, toggle.def) === "true";
-                  return (
-                    <label
-                      key={toggle.key}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        padding: "0.6rem 0.75rem",
-                        borderRadius: 10,
-                        border: checked ? "1px solid rgba(16,185,129,0.45)" : "1px solid var(--border)",
-                        background: checked ? "rgba(16,185,129,0.08)" : "var(--surface-2)",
-                        cursor: "pointer",
-                        fontSize: "0.86rem",
-                      }}
-                    >
-                      <span>{toggle.label}</span>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => setProp(toggle.key, e.target.checked ? "true" : "false")}
-                      />
-                    </label>
-                  );
-                })}
-              </div>
-
-              {/* Advanced Custom server.properties */}
-              <div style={{ borderTop: "1px solid var(--border)", paddingTop: "1rem" }}>
-                <div style={{ fontSize: "0.82rem", fontWeight: 600, marginBottom: "0.5rem" }}>
-                  Custom <code>server.properties</code> Overrides
-                </div>
-                <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
-                  <input
-                    className="sc-input mono"
-                    style={{ flex: "1 1 180px" }}
-                    placeholder="Property key (e.g. entity-broadcast-range-percentage)"
-                    value={customPropKey}
-                    onChange={(e) => setCustomPropKey(e.target.value)}
-                  />
-                  <input
-                    className="sc-input mono"
-                    style={{ flex: "1 1 140px" }}
-                    placeholder="Value (e.g. 100)"
-                    value={customPropVal}
-                    onChange={(e) => setCustomPropVal(e.target.value)}
-                  />
-                  <button type="button" className="sc-btn sc-btn-secondary" onClick={addCustomProp}>
-                    + Add Property
-                  </button>
-                </div>
-                <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
-                  {Object.entries(settingsDraft.serverProperties ?? {})
-                    .filter(([k]) => !STANDARD_PROPS.has(k))
-                    .map(([k, v]) => (
-                      <span key={k} className="sc-chip mono" style={{ fontSize: "0.8rem" }}>
-                        <span>{k}={v}</span>
-                        <button type="button" onClick={() => setProp(k, "")} aria-label={`Remove ${k}`}>
-                          ×
-                        </button>
-                      </span>
-                    ))}
-                </div>
+              <div style={{ maxWidth: 260 }}>
+                <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.35rem" }}>
+                  Auto-Checkpoint Interval (60–3600s)
+                </label>
+                <input
+                  className="sc-input mono"
+                  type="number"
+                  min={60}
+                  max={3600}
+                  value={settingsDraft.checkpointIntervalSec}
+                  onChange={(e) =>
+                    setSettingsDraft({
+                      ...settingsDraft,
+                      checkpointIntervalSec: Number(e.target.value),
+                    })
+                  }
+                />
               </div>
             </div>
 
             {/* Mods & Plugins Sync Manager */}
-            <div className="sc-card" style={{ marginBottom: "1.25rem" }}>
+            <div className="sc-card">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.75rem", flexWrap: "wrap", gap: "0.5rem" }}>
                 <div>
                   <h2 style={{ margin: 0, fontSize: "1.05rem" }}>Mods &amp; Plugins Sync List</h2>
                   <p style={{ margin: "0.2rem 0 0", fontSize: "0.84rem", color: "var(--text-muted)" }}>
-                    Hash-verified mods/plugins synced automatically to every host ({settingsDraft.serverType === "paper" ? "plugins/" : "mods/"}).
+                    Optional hash-verified mods/plugins synced automatically to hosts (<code>mods/</code> or <code>plugins/</code>).
                   </p>
                 </div>
                 <span className="sc-badge sc-badge-neutral">{settingsDraft.mods.length} items</span>
@@ -1539,6 +1200,26 @@ export default function DashboardClient() {
             </div>
           </div>
         )}
+
+        <footer
+          style={{
+            marginTop: "2.5rem",
+            paddingTop: "1rem",
+            borderTop: "1px solid var(--border)",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "0.75rem",
+            fontSize: "0.8rem",
+            color: "var(--text-muted)",
+          }}
+        >
+          <span>SharedCraft Coordinator · Self-hosted Minecraft world sync</span>
+          <Link href="/privacy" style={{ color: "var(--text-muted)", textDecoration: "underline" }}>
+            Privacy Policy
+          </Link>
+        </footer>
       </main>
 
       {/* Floating Toast */}

@@ -10,6 +10,7 @@ import {
   MIN_APP_VERSION,
   type DashboardOverviewResponse,
   type ReleaseReason,
+  type ServerType,
 } from "@sharedcraft/shared";
 import { LocalForwarderServer } from "../network/forwarder.js";
 import { HostGateServer } from "../network/gate.js";
@@ -25,11 +26,45 @@ import { GuestWorldMirrorSyncer } from "../storage/mirror-sync.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+const VALID_SERVER_TYPES = new Set<ServerType>(["vanilla", "fabric", "paper", "forge"]);
+const LOCKED_SERVER_PROPS = new Set([
+  "server-ip",
+  "server-port",
+  "online-mode",
+  "white-list",
+  "enforce-whitelist",
+]);
+
+export const DEFAULT_SERVER_PROPERTIES: Record<string, string> = {
+  motd: "SharedCraft World",
+  difficulty: "normal",
+  gamemode: "survival",
+  "max-players": "10",
+  "view-distance": "10",
+  "simulation-distance": "10",
+  "spawn-protection": "0",
+  pvp: "true",
+  hardcore: "false",
+  "allow-nether": "true",
+  "allow-flight": "false",
+  "enable-command-block": "false",
+  "force-gamemode": "false",
+  "spawn-monsters": "true",
+  "spawn-animals": "true",
+  "spawn-npcs": "true",
+  "generate-structures": "true",
+};
+
 interface DesktopUserConfig {
   coordinatorUrl: string;
   memberToken: string;
   hostAddress: string;
+  serverType: ServerType;
   mcVersion: string;
+  memoryMinMb: number;
+  memoryMaxMb: number;
+  maxCrashRestarts: number;
+  serverProperties: Record<string, string>;
   canHost: boolean;
   autoStartPlayit: boolean;
   backgroundMirrorSync: boolean;
@@ -41,7 +76,12 @@ const DEFAULT_CONFIG: DesktopUserConfig = {
   coordinatorUrl: "http://localhost:3000",
   memberToken: "",
   hostAddress: "",
+  serverType: "vanilla",
   mcVersion: "1.21.4",
+  memoryMinMb: 1024,
+  memoryMaxMb: 2048,
+  maxCrashRestarts: 3,
+  serverProperties: { ...DEFAULT_SERVER_PROPERTIES },
   canHost: true,
   autoStartPlayit: true,
   backgroundMirrorSync: true,
@@ -79,12 +119,22 @@ function getStateStore(): LocalStateStore {
 
 async function loadConfig(): Promise<DesktopUserConfig> {
   const cfgPath = getConfigPath();
-  if (!fs.existsSync(cfgPath)) return { ...DEFAULT_CONFIG };
+  if (!fs.existsSync(cfgPath)) {
+    return { ...DEFAULT_CONFIG, serverProperties: { ...DEFAULT_SERVER_PROPERTIES } };
+  }
   try {
     const raw = await fsp.readFile(cfgPath, "utf8");
-    return { ...DEFAULT_CONFIG, ...(JSON.parse(raw) as Partial<DesktopUserConfig>) };
+    const parsed = JSON.parse(raw) as Partial<DesktopUserConfig>;
+    return {
+      ...DEFAULT_CONFIG,
+      ...parsed,
+      serverProperties: {
+        ...DEFAULT_SERVER_PROPERTIES,
+        ...(parsed.serverProperties ?? {}),
+      },
+    };
   } catch {
-    return { ...DEFAULT_CONFIG };
+    return { ...DEFAULT_CONFIG, serverProperties: { ...DEFAULT_SERVER_PROPERTIES } };
   }
 }
 
@@ -183,14 +233,14 @@ async function startSessionFlow(): Promise<unknown> {
     token: cfg.memberToken,
   });
 
-  // Fetch the latest Dashboard settings so every change in the web UI takes effect automatically
+  // Fetch Coordinator sync settings (checkpoint interval) while using per-host local engine, version & server.properties
   const remoteSettings = await coordinator
     .getSettings()
     .then((r) => r.settings)
     .catch(() => null);
 
-  const effectiveMcVersion = remoteSettings?.mcVersion || cfg.mcVersion || "1.21.4";
-  const effectiveServerType = remoteSettings?.serverType ?? "vanilla";
+  const effectiveMcVersion = cfg.mcVersion || "1.21.4";
+  const effectiveServerType: ServerType = VALID_SERVER_TYPES.has(cfg.serverType) ? cfg.serverType : "vanilla";
 
   const session = new HostSessionManager({
     coordinator,
@@ -204,11 +254,11 @@ async function startSessionFlow(): Promise<unknown> {
     backupsDir: path.join(dataRoot, "backups"),
     tempDir: path.join(dataRoot, "tmp"),
     stateFilePath: path.join(dataRoot, "local-state.json"),
-    customProperties: remoteSettings?.serverProperties,
+    customProperties: cfg.serverProperties,
     checkpointIntervalSec: remoteSettings?.checkpointIntervalSec,
-    memoryMinMb: remoteSettings?.memoryMinMb,
-    memoryMaxMb: remoteSettings?.memoryMaxMb,
-    maxCrashRestarts: remoteSettings?.maxCrashRestarts,
+    memoryMinMb: cfg.memoryMinMb,
+    memoryMaxMb: cfg.memoryMaxMb,
+    maxCrashRestarts: cfg.maxCrashRestarts,
     onLog: (ev) => {
       const safeLine = redactSecrets(ev.line);
       void getSessionLogger().log(`[mc:${ev.stream}] ${safeLine}`).catch(() => {});
@@ -373,8 +423,11 @@ async function gracefulShutdown(): Promise<void> {
 function createWindow(): void {
   const iconPath = path.resolve(__dirname, "../../assets/icon.jpg");
   mainWindow = new BrowserWindow({
-    width: 880,
-    height: 780,
+    width: 980,
+    height: 760,
+    minWidth: 760,
+    minHeight: 620,
+    backgroundColor: "#06090d",
     title: "SharedCraft",
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
@@ -426,8 +479,32 @@ function registerIpcHandlers(): void {
       clean.memberToken = partial.memberToken.trim();
     }
     if (typeof partial.hostAddress === "string") clean.hostAddress = partial.hostAddress.trim();
+    if (typeof partial.serverType === "string" && VALID_SERVER_TYPES.has(partial.serverType as ServerType)) {
+      clean.serverType = partial.serverType as ServerType;
+    }
     if (typeof partial.mcVersion === "string" && partial.mcVersion.trim()) {
       clean.mcVersion = partial.mcVersion.trim();
+    }
+    if (typeof partial.memoryMinMb === "number" && Number.isFinite(partial.memoryMinMb)) {
+      clean.memoryMinMb = Math.min(32768, Math.max(512, Math.round(partial.memoryMinMb)));
+    }
+    if (typeof partial.memoryMaxMb === "number" && Number.isFinite(partial.memoryMaxMb)) {
+      clean.memoryMaxMb = Math.min(65536, Math.max(512, Math.round(partial.memoryMaxMb)));
+    }
+    if (typeof partial.maxCrashRestarts === "number" && Number.isFinite(partial.maxCrashRestarts)) {
+      clean.maxCrashRestarts = Math.min(5, Math.max(0, Math.round(partial.maxCrashRestarts)));
+    }
+    if (partial.serverProperties && typeof partial.serverProperties === "object" && !Array.isArray(partial.serverProperties)) {
+      const sanitized: Record<string, string> = {};
+      for (const [k, v] of Object.entries(partial.serverProperties)) {
+        const key = String(k).trim();
+        if (!key || LOCKED_SERVER_PROPS.has(key.toLowerCase())) continue;
+        const val = String(v ?? "").trim();
+        if (val !== "") {
+          sanitized[key] = val;
+        }
+      }
+      clean.serverProperties = sanitized;
     }
     if (typeof partial.canHost === "boolean") clean.canHost = partial.canHost;
     if (typeof partial.autoStartPlayit === "boolean") clean.autoStartPlayit = partial.autoStartPlayit;
@@ -573,15 +650,16 @@ function registerIpcHandlers(): void {
             : `Not on whitelist! Ask your admin to add "${overview.me.minecraftName}" in Dashboard -> Settings.`,
         });
 
-        // Compatibility check
-        const loader = overview.settings.serverType;
+        // Local host server engine check (per-host Desktop config)
+        const loader = VALID_SERVER_TYPES.has(cfg.serverType) ? cfg.serverType : "vanilla";
+        const hostVersion = cfg.mcVersion || "1.21.4";
         const clientNote =
           loader === "fabric" || loader === "forge"
-            ? `Requires ${loader.toUpperCase()} ${overview.settings.mcVersion} client (${overview.settings.mods.length} mods)`
-            : `Vanilla Minecraft ${overview.settings.mcVersion} client works (${loader} server)`;
+            ? `${loader.toUpperCase()} ${hostVersion} (${cfg.memoryMinMb}–${cfg.memoryMaxMb} MB RAM · ${overview.settings.mods.length} synced mods)`
+            : `${loader.toUpperCase()} ${hostVersion} (${cfg.memoryMinMb}–${cfg.memoryMaxMb} MB RAM · per-host Desktop config)`;
         checks.push({
           id: "compat",
-          label: "Client Compatibility",
+          label: "Local Host Engine",
           status: "ok",
           detail: clientNote,
         });
