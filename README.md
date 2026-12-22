@@ -89,6 +89,7 @@ World zips are uploaded and downloaded **directly** between players' PCs and you
 2. Go to **APIs & Services -> Library**, search for **Google Drive API**, and click **Enable**.
 3. Go to **APIs & Services -> OAuth consent screen**:
    - Choose **External** and fill in an app name + your email.
+   - For **Privacy Policy URL**, you can use your built-in SharedCraft route: `https://YOUR-PROJECT.vercel.app/privacy`.
    - Under **Scopes**, add **only**: `https://www.googleapis.com/auth/drive.file`
    - **CRITICAL:** Set **Publishing status** to **In production** (click **Publish App**). *If you leave it in "Testing", Google expires refresh tokens every 7 days!*
 4. Go to **APIs & Services -> Credentials -> Create Credentials -> OAuth client ID**:
@@ -141,11 +142,11 @@ World zips are uploaded and downloaded **directly** between players' PCs and you
    | `MIN_APP_VERSION` | `0.1.0` *(optional)* |
 
    **Plus the variables for your chosen storage option:**
-   - **If `STORAGE_PROVIDER=gdrive`:** `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` (`https://YOUR-PROJECT.vercel.app/api/drive/oauth/callback`), `DRIVE_TOKEN_ENCRYPTION_KEY`
+   - **If `STORAGE_PROVIDER=gdrive`:** `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and *(recommended)* `DRIVE_TOKEN_ENCRYPTION_KEY`. *(The OAuth callback URL is auto-detected from your Vercel domain—`GOOGLE_REDIRECT_URI` is optional and only needed if you want to override it manually.)*
    - **If `STORAGE_PROVIDER=r2`:** `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`
    - **If `STORAGE_PROVIDER=s3`:** `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`
 
-6. Click **Deploy**.
+6. Click **Deploy**. *(Whenever you change Environment Variables in Vercel later, remember to trigger a **Redeploy** so the live server picks them up.)*
 
 ### Step 4: Sign In, Link Storage & Add Friends
 1. Open your deployed Vercel URL (`https://your-project.vercel.app`) in your browser.
@@ -155,7 +156,8 @@ World zips are uploaded and downloaded **directly** between players' PCs and you
    - **Google Drive:** Click **Connect** and approve `drive.file` access in Google (one-time flow; refresh token is stored encrypted on the server only).
    - **Cloudflare R2 / S3-Compatible:** Shows **Connected** automatically as soon as your env vars are deployed!
 4. Open the **Members** tab -> add each friend's exact (case-sensitive) Minecraft username, choose whether they can host (`Can host`), and copy their one-time `sc_...` token to send to them.
-5. Open the **Settings & Whitelist** tab -> choose your server type (`Vanilla`, `Fabric`, `Paper`, or `Forge`), Minecraft version, add everyone's usernames to the **Whitelist**, and click **Save Settings**.
+5. Open the **Whitelist & Sync** tab -> add everyone's usernames to the **Whitelist**, adjust the auto-checkpoint interval if needed, and click **Save**.
+   - *(Server engine, Minecraft version, RAM, `server.properties`, and auto-detected `mods/` or `plugins/` are configured per-host in each member's SharedCraft Desktop app under **Server Setup**.)*
 
 ### Step 5: Set Up playit.gg (For Each Potential Host)
 Only members with `Can host` enabled need playit.gg. **Always point your playit.gg Minecraft Java TCP tunnel to local port `25565`** (SharedCraft's Gate—**never** `25566`).
