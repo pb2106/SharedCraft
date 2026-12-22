@@ -708,6 +708,25 @@
           </div>
         </div>
 
+        <!-- Auto-Detected Mods / Plugins -->
+        <div class="sc-card">
+          <div class="sc-card-header">
+            <div>
+              <h2 id="modsCardTitle" class="sc-card-title">Auto-Detected Mods &amp; Plugins</h2>
+              <p id="modsCardSub" class="sc-card-sub">
+                Automatically scans your local server folder for <code>.jar</code> files, verifies ZIP headers, and computes SHA-256 hashes.
+              </p>
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap">
+              <span id="modsCountBadge" class="sc-badge sc-badge-neutral">Vanilla</span>
+              <button id="addModsBtn" type="button" class="sc-btn sc-btn-primary sc-btn-sm" disabled>+ Add .jar</button>
+              <button id="openModsFolderBtn" type="button" class="sc-btn sc-btn-secondary sc-btn-sm" disabled>Open Folder</button>
+              <button id="rescanModsBtn" type="button" class="sc-btn sc-btn-secondary sc-btn-sm">Rescan</button>
+            </div>
+          </div>
+          <div id="modsList" style="display: grid; gap: 0.45rem"></div>
+        </div>
+
         <div class="sc-card">
           <div class="sc-card-header">
             <div>

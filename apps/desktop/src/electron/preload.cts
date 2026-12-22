@@ -19,6 +19,11 @@ contextBridge.exposeInMainWorld("sharedcraft", {
   startPlayit: () => ipcRenderer.invoke("sharedcraft:playit-start"),
   stopPlayit: () => ipcRenderer.invoke("sharedcraft:playit-stop"),
   syncMirrorNow: () => ipcRenderer.invoke("sharedcraft:sync-mirror-now"),
+  scanMods: (serverType?: string) => ipcRenderer.invoke("sharedcraft:scan-mods", serverType),
+  openModsFolder: (serverType?: string) => ipcRenderer.invoke("sharedcraft:open-mods-folder", serverType),
+  addMods: (serverType?: string) => ipcRenderer.invoke("sharedcraft:add-mods", serverType),
+  removeMod: (filename: string, serverType?: string) =>
+    ipcRenderer.invoke("sharedcraft:remove-mod", filename, serverType),
   onLog: (callback: (event: unknown) => void) => {
     ipcRenderer.on("sharedcraft:log", (_ev, data) => callback(data));
   },

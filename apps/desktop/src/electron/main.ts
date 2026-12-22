@@ -19,6 +19,7 @@ import { PlayitProcessManager } from "../network/playit-runner.js";
 import { TakeoverWatcher } from "../network/takeover.js";
 import { LocalStateStore, reapOrphanedServer } from "../server/local-state.js";
 import { getServerAdapter } from "../server/loaders.js";
+import { getModsTargetFolderName, scanLocalModsAndPlugins } from "../server/mods-sync.js";
 import { createHttpCoordinatorClient, HostSessionManager } from "../server/session.js";
 import { redactSecrets, SessionLogger } from "../server/session-logger.js";
 import { importSinglePlayerWorld } from "../storage/import-world.js";
@@ -653,15 +654,11 @@ function registerIpcHandlers(): void {
         // Local host server engine check (per-host Desktop config)
         const loader = VALID_SERVER_TYPES.has(cfg.serverType) ? cfg.serverType : "vanilla";
         const hostVersion = cfg.mcVersion || "1.21.4";
-        const clientNote =
-          loader === "fabric" || loader === "forge"
-            ? `${loader.toUpperCase()} ${hostVersion} (${cfg.memoryMinMb}–${cfg.memoryMaxMb} MB RAM · ${overview.settings.mods.length} synced mods)`
-            : `${loader.toUpperCase()} ${hostVersion} (${cfg.memoryMinMb}–${cfg.memoryMaxMb} MB RAM · per-host Desktop config)`;
         checks.push({
           id: "compat",
           label: "Local Host Engine",
           status: "ok",
-          detail: clientNote,
+          detail: `${loader.toUpperCase()} ${hostVersion} (${cfg.memoryMinMb}–${cfg.memoryMaxMb} MB RAM · per-host Desktop config)`,
         });
 
         // Storage check
@@ -709,6 +706,32 @@ function registerIpcHandlers(): void {
       });
     }
 
+    // Auto-scan local mods/ or plugins/ folder directly on disk
+    const localLoader: ServerType = VALID_SERVER_TYPES.has(cfg.serverType) ? cfg.serverType : "vanilla";
+    const serverDir = path.join(getDataRoot(), "server");
+    const modsScan = await scanLocalModsAndPlugins(serverDir, localLoader);
+    if (modsScan.folderName) {
+      const noun = modsScan.folderName === "plugins" ? "plugin(s)" : "mod(s)";
+      if (modsScan.warnings.length > 0) {
+        checks.push({
+          id: "mods",
+          label: modsScan.folderName === "plugins" ? "Local Plugins" : "Local Mods",
+          status: "warn",
+          detail: `${modsScan.items.length} ${noun} in ${modsScan.folderName}/ — ${modsScan.warnings.length} invalid .jar warning(s)`,
+        });
+      } else {
+        checks.push({
+          id: "mods",
+          label: modsScan.folderName === "plugins" ? "Local Plugins" : "Local Mods",
+          status: "ok",
+          detail:
+            modsScan.items.length > 0
+              ? `${modsScan.items.length} verified ${noun} auto-detected in ${modsScan.folderName}/`
+              : `No ${noun} in ${modsScan.folderName}/ yet (drop .jar files in Server Setup)`,
+        });
+      }
+    }
+
     // Playit check (relevant for hosts)
     if (!overview || overview.me.canHost) {
       if (!playitStatus.installed && !cfg.hostAddress) {
@@ -742,7 +765,82 @@ function registerIpcHandlers(): void {
       }
     }
 
-    return { checks, playitStatus, localState, overview };
+    return { checks, playitStatus, localState, overview, modsScan };
+  });
+
+  async function resolveModsTarget(requestedType?: string): Promise<{
+    serverType: ServerType;
+    folderName: "mods" | "plugins" | null;
+    serverDir: string;
+    targetDir: string | null;
+  }> {
+    const cfg = await loadConfig();
+    const candidate = (requestedType || cfg.serverType || "vanilla") as ServerType;
+    const serverType: ServerType = VALID_SERVER_TYPES.has(candidate) ? candidate : "vanilla";
+    const serverDir = path.join(getDataRoot(), "server");
+    const folderName = getModsTargetFolderName(serverType);
+    const targetDir = folderName ? path.join(serverDir, folderName) : null;
+    return { serverType, folderName, serverDir, targetDir };
+  }
+
+  ipcMain.handle("sharedcraft:scan-mods", async (_event, serverType?: string) => {
+    const { serverType: st, serverDir } = await resolveModsTarget(serverType);
+    return scanLocalModsAndPlugins(serverDir, st);
+  });
+
+  ipcMain.handle("sharedcraft:open-mods-folder", async (_event, serverType?: string) => {
+    const { targetDir } = await resolveModsTarget(serverType);
+    if (!targetDir) {
+      throw new Error("Vanilla servers do not use a mods or plugins folder. Select Fabric, Paper, or Forge first.");
+    }
+    await fsp.mkdir(targetDir, { recursive: true });
+    await shell.openPath(targetDir);
+    return { ok: true, targetDir };
+  });
+
+  ipcMain.handle("sharedcraft:add-mods", async (_event, serverType?: string) => {
+    const { serverType: st, folderName, serverDir, targetDir } = await resolveModsTarget(serverType);
+    if (!targetDir || !folderName) {
+      throw new Error("Vanilla servers do not use a mods or plugins folder. Select Fabric, Paper, or Forge first.");
+    }
+    const picked = await dialog.showOpenDialog({
+      title: `Select Minecraft ${folderName === "plugins" ? "Plugin" : "Mod"} .jar File(s)`,
+      properties: ["openFile", "multiSelections"],
+      filters: [{ name: "Minecraft JAR Files", extensions: ["jar"] }],
+    });
+    if (picked.canceled || picked.filePaths.length === 0) {
+      return { canceled: true, scan: await scanLocalModsAndPlugins(serverDir, st) };
+    }
+    await fsp.mkdir(targetDir, { recursive: true });
+    const added: string[] = [];
+    for (const srcPath of picked.filePaths) {
+      const base = path.basename(srcPath);
+      if (!base.toLowerCase().endsWith(".jar")) continue;
+      await fsp.copyFile(srcPath, path.join(targetDir, base));
+      added.push(base);
+    }
+    sendLog(`[Mods] Added ${added.length} file(s) to ${folderName}/: ${added.join(", ")}`);
+    return { canceled: false, added, scan: await scanLocalModsAndPlugins(serverDir, st) };
+  });
+
+  ipcMain.handle("sharedcraft:remove-mod", async (_event, filename: string, serverType?: string) => {
+    const { serverType: st, folderName, serverDir, targetDir } = await resolveModsTarget(serverType);
+    if (!targetDir || !folderName) {
+      throw new Error("No mods or plugins folder for Vanilla.");
+    }
+    const cleanName = String(filename || "");
+    if (
+      !cleanName ||
+      cleanName.includes("/") ||
+      cleanName.includes("\\") ||
+      cleanName.includes("..") ||
+      !cleanName.toLowerCase().endsWith(".jar")
+    ) {
+      throw new Error("Invalid .jar filename.");
+    }
+    await fsp.rm(path.join(targetDir, cleanName), { force: true });
+    sendLog(`[Mods] Removed ${cleanName} from ${folderName}/`);
+    return scanLocalModsAndPlugins(serverDir, st);
   });
 
   ipcMain.handle("sharedcraft:start-session", () => startSessionFlow());

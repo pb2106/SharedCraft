@@ -52,39 +52,6 @@ export default function DashboardClient() {
   const [newCanHost, setNewCanHost] = useState(true);
   const [settingsDraft, setSettingsDraft] = useState<Settings | null>(null);
   const [whitelistInput, setWhitelistInput] = useState("");
-  const [modName, setModName] = useState("");
-  const [modSha256, setModSha256] = useState("");
-  const [modUrl, setModUrl] = useState("");
-
-  function addModEntry() {
-    if (!settingsDraft) return;
-    const name = modName.trim();
-    const sha256 = modSha256.trim().toLowerCase();
-    const url = modUrl.trim();
-    if (!name || !/^[a-f0-9]{64}$/.test(sha256)) {
-      showToast("Mod/plugin needs a filename and valid 64-char SHA-256 hash", "err");
-      return;
-    }
-    const filename = name.endsWith(".jar") ? name : `${name}.jar`;
-    setSettingsDraft({
-      ...settingsDraft,
-      mods: [
-        ...(settingsDraft.mods ?? []),
-        { name, filename, sha256, ...(url ? { url } : {}) },
-      ],
-    });
-    setModName("");
-    setModSha256("");
-    setModUrl("");
-  }
-
-  function removeModEntry(index: number) {
-    if (!settingsDraft) return;
-    setSettingsDraft({
-      ...settingsDraft,
-      mods: settingsDraft.mods.filter((_, idx) => idx !== index),
-    });
-  }
 
   const showToast = useCallback((text: string, tone: "ok" | "err" = "ok") => {
     setToast({ text, tone });
@@ -764,11 +731,9 @@ export default function DashboardClient() {
                     ✓ Per-Host Engine &amp; Version
                   </strong>
                   <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "0.25rem" }}>
-                    Server engine, Minecraft version, RAM, and <code>server.properties</code> are configured
-                    per-host in the SharedCraft Desktop app.
-                    {overview.settings.mods.length > 0
-                      ? ` (${overview.settings.mods.length} shared mod(s) listed.)`
-                      : ""}
+                    Server engine, Minecraft version, RAM, <code>server.properties</code>, and{" "}
+                    <code>mods/</code> or <code>plugins/</code> are auto-checked and configured per-host in the
+                    SharedCraft Desktop app.
                   </div>
                 </div>
 
@@ -911,8 +876,9 @@ export default function DashboardClient() {
                 <div>
                   <h2 style={{ margin: 0, fontSize: "1.05rem" }}>World Sync &amp; Hosting Policy</h2>
                   <p style={{ margin: "0.2rem 0 0", fontSize: "0.84rem", color: "var(--text-muted)" }}>
-                    Server engine (Vanilla / Fabric / Paper / Forge), Minecraft version, RAM, and{" "}
-                    <code>server.properties</code> are configured per-host in each member&apos;s SharedCraft Desktop app.
+                    Server engine (Vanilla / Fabric / Paper / Forge), Minecraft version, RAM,{" "}
+                    <code>server.properties</code>, and local <code>mods/</code> or <code>plugins/</code> are
+                    auto-checked and configured per-host in each member&apos;s SharedCraft Desktop app.
                   </p>
                 </div>
                 <span className="sc-badge sc-badge-neutral">Per-host desktop config</span>
@@ -936,83 +902,6 @@ export default function DashboardClient() {
                   }
                 />
               </div>
-            </div>
-
-            {/* Mods & Plugins Sync Manager */}
-            <div className="sc-card">
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.75rem", flexWrap: "wrap", gap: "0.5rem" }}>
-                <div>
-                  <h2 style={{ margin: 0, fontSize: "1.05rem" }}>Mods &amp; Plugins Sync List</h2>
-                  <p style={{ margin: "0.2rem 0 0", fontSize: "0.84rem", color: "var(--text-muted)" }}>
-                    Optional hash-verified mods/plugins synced automatically to hosts (<code>mods/</code> or <code>plugins/</code>).
-                  </p>
-                </div>
-                <span className="sc-badge sc-badge-neutral">{settingsDraft.mods.length} items</span>
-              </div>
-
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "0.5rem", marginBottom: "0.85rem" }}>
-                <input
-                  className="sc-input mono"
-                  placeholder="Filename (e.g. lithium.jar)"
-                  value={modName}
-                  onChange={(e) => setModName(e.target.value)}
-                />
-                <input
-                  className="sc-input mono"
-                  placeholder="64-char SHA-256 hash"
-                  value={modSha256}
-                  onChange={(e) => setModSha256(e.target.value)}
-                />
-                <input
-                  className="sc-input"
-                  placeholder="Direct download URL (optional)"
-                  value={modUrl}
-                  onChange={(e) => setModUrl(e.target.value)}
-                />
-                <button type="button" className="sc-btn sc-btn-secondary" onClick={addModEntry}>
-                  + Add Mod / Plugin
-                </button>
-              </div>
-
-              {settingsDraft.mods.length === 0 ? (
-                <div style={{ fontSize: "0.84rem", color: "var(--text-muted)" }}>
-                  No mods or plugins configured.
-                </div>
-              ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
-                  {settingsDraft.mods.map((mod, idx) => (
-                    <div
-                      key={`${mod.name}-${idx}`}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "0.75rem",
-                        padding: "0.55rem 0.75rem",
-                        borderRadius: 10,
-                        border: "1px solid var(--border)",
-                        background: "var(--surface-2)",
-                      }}
-                    >
-                      <div style={{ minWidth: 0 }}>
-                        <div className="mono" style={{ fontWeight: 600, fontSize: "0.86rem" }}>
-                          {mod.name}
-                        </div>
-                        <div className="mono" style={{ fontSize: "0.74rem", color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis" }}>
-                          sha256:{mod.sha256.slice(0, 16)}… {mod.url ? `· ${mod.url}` : ""}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="sc-btn sc-btn-danger sc-btn-sm"
-                        onClick={() => removeModEntry(idx)}
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
 
             {/* Live Offline-UUID Whitelist */}

@@ -42,6 +42,13 @@ const addCustomPropBtn = document.getElementById("addCustomPropBtn");
 const customPropsListEl = document.getElementById("customPropsList");
 const resetServerBtn = document.getElementById("resetServerBtn");
 const saveServerBtn = document.getElementById("saveServerBtn");
+const modsCardTitle = document.getElementById("modsCardTitle");
+const modsCardSub = document.getElementById("modsCardSub");
+const modsCountBadge = document.getElementById("modsCountBadge");
+const addModsBtn = document.getElementById("addModsBtn");
+const openModsFolderBtn = document.getElementById("openModsFolderBtn");
+const rescanModsBtn = document.getElementById("rescanModsBtn");
+const modsListEl = document.getElementById("modsList");
 
 // Connection & tunnel
 const coordinatorUrlEl = document.getElementById("coordinatorUrl");
@@ -197,12 +204,145 @@ function updateButtons() {
 }
 
 // --- Server Setup Editor ---
-function setSelectedLoader(loader) {
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function renderModsScan(scan) {
+  modsListEl.innerHTML = "";
+  if (!scan || !scan.folderName) {
+    modsCardTitle.textContent = "Auto-Detected Mods & Plugins";
+    modsCardSub.innerHTML =
+      "Vanilla servers do not load mods or plugins. Select <strong>Fabric</strong>, <strong>Paper</strong>, or <strong>Forge</strong> above to auto-manage <code>mods/</code> or <code>plugins/</code>.";
+    modsCountBadge.className = "sc-badge sc-badge-neutral";
+    modsCountBadge.textContent = "Vanilla";
+    addModsBtn.disabled = true;
+    openModsFolderBtn.disabled = true;
+    return;
+  }
+
+  const isPlugins = scan.folderName === "plugins";
+  modsCardTitle.textContent = isPlugins ? "Auto-Detected Plugins (plugins/)" : "Auto-Detected Mods (mods/)";
+  modsCardSub.textContent = `Scanning ${scan.targetDir} — drop .jar files in or click + Add .jar`;
+  addModsBtn.disabled = false;
+  openModsFolderBtn.disabled = false;
+
+  const items = scan.items || [];
+  const hasWarn = (scan.warnings || []).length > 0;
+  modsCountBadge.className = `sc-badge ${hasWarn ? "sc-badge-amber" : items.length > 0 ? "sc-badge-green" : "sc-badge-neutral"}`;
+  modsCountBadge.textContent = `${items.length} ${isPlugins ? "plugin" : "mod"}${items.length === 1 ? "" : "s"}`;
+
+  if (items.length === 0) {
+    const empty = document.createElement("div");
+    empty.style.fontSize = "0.83rem";
+    empty.style.color = "var(--text-muted)";
+    empty.style.padding = "0.4rem 0";
+    empty.textContent = `No .jar files found in ${scan.folderName}/ yet.`;
+    modsListEl.appendChild(empty);
+    return;
+  }
+
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.className = `sc-check-row ${item.validJar ? "sc-check-ok" : "sc-check-warn"}`;
+
+    const left = document.createElement("div");
+    left.style.minWidth = "0";
+
+    const nameRow = document.createElement("div");
+    nameRow.style.display = "flex";
+    nameRow.style.alignItems = "center";
+    nameRow.style.gap = "0.45rem";
+    nameRow.style.flexWrap = "wrap";
+
+    const nameEl = document.createElement("strong");
+    nameEl.className = "mono";
+    nameEl.textContent = item.filename;
+
+    const statusBadge = document.createElement("span");
+    statusBadge.className = `sc-badge ${item.validJar ? "sc-badge-green" : "sc-badge-red"}`;
+    statusBadge.textContent = item.validJar ? "Verified JAR" : "Invalid JAR";
+
+    nameRow.appendChild(nameEl);
+    nameRow.appendChild(statusBadge);
+
+    const meta = document.createElement("div");
+    meta.className = "mono";
+    meta.style.fontSize = "0.74rem";
+    meta.style.color = "var(--text-muted)";
+    meta.style.marginTop = "0.18rem";
+    meta.textContent = `${formatBytes(item.size)} · sha256:${item.sha256.slice(0, 14)}…`;
+
+    left.appendChild(nameRow);
+    left.appendChild(meta);
+
+    const rmBtn = document.createElement("button");
+    rmBtn.type = "button";
+    rmBtn.className = "sc-btn sc-btn-danger sc-btn-sm";
+    rmBtn.textContent = "Remove";
+    rmBtn.addEventListener("click", async () => {
+      try {
+        const nextScan = await api.removeMod(item.filename, selectedServerType);
+        renderModsScan(nextScan);
+        showToast(`Removed ${item.filename}`);
+        await runReadinessCheck();
+      } catch (err) {
+        showToast(err.message, "err");
+      }
+    });
+
+    row.appendChild(left);
+    row.appendChild(rmBtn);
+    modsListEl.appendChild(row);
+  }
+}
+
+async function refreshModsScan() {
+  try {
+    const scan = await api.scanMods(selectedServerType);
+    renderModsScan(scan);
+  } catch (err) {
+    appendLog(`[Mods Scan Error] ${err.message}`);
+  }
+}
+
+addModsBtn.addEventListener("click", async () => {
+  try {
+    const res = await api.addMods(selectedServerType);
+    if (res?.scan) renderModsScan(res.scan);
+    if (res && !res.canceled && res.added?.length) {
+      showToast(`Added ${res.added.length} .jar file(s)`);
+      await runReadinessCheck();
+    }
+  } catch (err) {
+    showToast(err.message, "err");
+  }
+});
+
+openModsFolderBtn.addEventListener("click", async () => {
+  try {
+    await api.openModsFolder(selectedServerType);
+  } catch (err) {
+    showToast(err.message, "err");
+  }
+});
+
+rescanModsBtn.addEventListener("click", async () => {
+  await refreshModsScan();
+  showToast("Rescanned local folder");
+});
+
+function setSelectedLoader(loader, skipScan = false) {
   selectedServerType = loader;
   for (const card of loaderGrid.querySelectorAll(".sc-loader-card")) {
     card.classList.toggle("sc-loader-card-active", card.dataset.loader === loader);
   }
   updateBentoEngine();
+  if (!skipScan) {
+    void refreshModsScan();
+  }
 }
 
 for (const card of loaderGrid.querySelectorAll(".sc-loader-card")) {
