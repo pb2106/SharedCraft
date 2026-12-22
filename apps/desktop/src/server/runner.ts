@@ -77,6 +77,7 @@ export class MinecraftServerRunner extends EventEmitter {
     await new Promise<void>((resolve, reject) => {
       let settled = false;
       const recentLines: string[] = [];
+      const causeLines: string[] = [];
       const timer = setTimeout(() => {
         if (!settled) {
           settled = true;
@@ -106,6 +107,10 @@ export class MinecraftServerRunner extends EventEmitter {
         if (trimmed) {
           recentLines.push(trimmed);
           if (recentLines.length > 10) recentLines.shift();
+          if (/Caused by:|MixinApplyError|InvalidInjectionException|Missing or unsupported mandatory dependencies/i.test(trimmed)) {
+            causeLines.push(trimmed);
+            if (causeLines.length > 4) causeLines.shift();
+          }
         }
         const parsed = parseServerLogLine(line);
         this.emit("log", { stream, ...parsed });
@@ -138,11 +143,12 @@ export class MinecraftServerRunner extends EventEmitter {
         this.emit("exit", { code, signal, expected: wasStopping });
 
         if (!settled) {
+          const causes = causeLines.length > 0 ? `\nCause:\n${causeLines.join("\n")}` : "";
           const tail = recentLines.length > 0 ? `\nLast server output:\n${recentLines.slice(-6).join("\n")}` : "";
           finishReject(
             new Error(
               this.lastFatalError ??
-                `Minecraft server exited before becoming ready (code=${code}, signal=${signal})${tail}`
+                `Minecraft server exited before becoming ready (code=${code}, signal=${signal})${causes}${tail}`
             )
           );
         }

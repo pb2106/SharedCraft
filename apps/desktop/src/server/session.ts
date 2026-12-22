@@ -321,6 +321,24 @@ export class HostSessionManager {
         backupsDir: this.options.backupsDir,
       });
 
+      // 3c. Clean stale legacy `world/players` directory on classic 1.x worlds so Minecraft's
+      // OldUsersConverter does not abort server startup ("DETECTED OLD PLAYER DIRECTORY IN THE WORLD SAVE")
+      const mcMajor = Number.parseInt(this.options.mcVersion.split(".")[0] ?? "1", 10);
+      if (mcMajor === 1) {
+        const worldDir = path.join(this.options.serverDir, levelName);
+        const legacyPlayersDir = path.join(worldDir, "players");
+        const modernDimsDir = path.join(worldDir, "dimensions");
+        try {
+          const hasLegacyPlayers = await fsp.stat(legacyPlayersDir).then((s) => s.isDirectory(), () => false);
+          const hasModernDims = await fsp.stat(modernDimsDir).then((s) => s.isDirectory(), () => false);
+          if (hasLegacyPlayers && !hasModernDims) {
+            await fsp.rm(legacyPlayersDir, { recursive: true, force: true });
+          }
+        } catch {
+          // ignore
+        }
+      }
+
       // 4. Write EULA & enforced server.properties
       await writeEulaFile(this.options.serverDir, this.options.eulaAccepted);
       await writeServerProperties(this.options.serverDir, {
