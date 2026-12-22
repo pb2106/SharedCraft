@@ -37,8 +37,11 @@ export interface DriveVerificationResult {
 }
 
 export interface DriveProvider {
-  buildAuthUrl(state: string): string;
-  exchangeAuthCode(code: string): Promise<{ accessToken: string; refreshToken: string; expiresIn: number }>;
+  buildAuthUrl(state: string, redirectUriOverride?: string): string;
+  exchangeAuthCode(
+    code: string,
+    redirectUriOverride?: string
+  ): Promise<{ accessToken: string; refreshToken: string; expiresIn: number }>;
   refreshAccessToken(refreshToken: string): Promise<{ accessToken: string; expiresIn: number }>;
   ensureWorldFolder(accessToken: string): Promise<string>;
   verifyUploadedFile(accessToken: string, input: DriveVerificationInput): Promise<DriveVerificationResult>;
@@ -96,25 +99,38 @@ export function decryptSecret(stored: string, encrypted: boolean): string {
   return decrypted.toString("utf8");
 }
 
-export function getGoogleOAuthEnv(): GoogleOAuthEnv {
+function resolveDefaultRedirectUri(redirectUriOverride?: string): string | undefined {
+  const explicit = process.env.GOOGLE_REDIRECT_URI?.trim();
+  if (explicit) return explicit;
+  if (redirectUriOverride?.trim()) return redirectUriOverride.trim();
+  const vercelHost =
+    process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim() || process.env.VERCEL_URL?.trim();
+  if (vercelHost) {
+    const cleanHost = vercelHost.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+    return `https://${cleanHost}/api/drive/oauth/callback`;
+  }
+  return undefined;
+}
+
+export function getGoogleOAuthEnv(redirectUriOverride?: string): GoogleOAuthEnv {
   const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
-  const redirectUri = process.env.GOOGLE_REDIRECT_URI?.trim();
+  const redirectUri = resolveDefaultRedirectUri(redirectUriOverride);
   if (!clientId || !clientSecret || !redirectUri) {
     throw new Error(
-      "Google Drive OAuth is not configured. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI."
+      "Google Drive OAuth is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in your environment variables."
     );
   }
   return { clientId, clientSecret, redirectUri };
 }
 
 export function createGoogleDriveProvider(
-  envProvider: () => GoogleOAuthEnv = getGoogleOAuthEnv,
+  envProvider: (redirectUriOverride?: string) => GoogleOAuthEnv = getGoogleOAuthEnv,
   fetchImpl: typeof fetch = fetch
 ): DriveProvider {
   return {
-    buildAuthUrl(state: string): string {
-      const { clientId, redirectUri } = envProvider();
+    buildAuthUrl(state: string, redirectUriOverride?: string): string {
+      const { clientId, redirectUri } = envProvider(redirectUriOverride);
       const params = new URLSearchParams({
         client_id: clientId,
         redirect_uri: redirectUri,
@@ -128,8 +144,8 @@ export function createGoogleDriveProvider(
       return `${GOOGLE_AUTH_URL}?${params.toString()}`;
     },
 
-    async exchangeAuthCode(code: string) {
-      const { clientId, clientSecret, redirectUri } = envProvider();
+    async exchangeAuthCode(code: string, redirectUriOverride?: string) {
+      const { clientId, clientSecret, redirectUri } = envProvider(redirectUriOverride);
       const body = new URLSearchParams({
         code,
         client_id: clientId,
@@ -301,23 +317,28 @@ export async function getDriveStatus(redis: RedisAdapter): Promise<DriveStatusRe
 export async function startAdminDriveOAuth(
   redis: RedisAdapter,
   admin: MemberRecord,
-  provider: DriveProvider
+  provider: DriveProvider,
+  redirectUriOverride?: string
 ): Promise<DriveOAuthStartResponse> {
   const state = crypto.randomBytes(24).toString("base64url");
   await redis.set(
     `${REDIS_KEYS.DRIVE_OAUTH_STATE_PREFIX}${state}`,
-    JSON.stringify({ adminId: admin.id, adminName: admin.minecraftName }),
+    JSON.stringify({
+      adminId: admin.id,
+      adminName: admin.minecraftName,
+      redirectUri: redirectUriOverride,
+    }),
     { px: OAUTH_STATE_TTL_MS }
   );
   return {
-    authUrl: provider.buildAuthUrl(state),
+    authUrl: provider.buildAuthUrl(state, redirectUriOverride),
     state,
   };
 }
 
 export async function completeAdminDriveOAuth(
   redis: RedisAdapter,
-  params: { code: string; state: string },
+  params: { code: string; state: string; redirectUriOverride?: string },
   provider: DriveProvider,
   now: () => Date = () => new Date()
 ): Promise<DriveStatusResponse> {
@@ -332,8 +353,9 @@ export async function completeAdminDriveOAuth(
     throw new Error("OAuth state parameter was already consumed");
   }
 
-  const stateObj = parseJsonValue<{ adminId: string; adminName: string }>(rawState);
-  const { accessToken, refreshToken } = await provider.exchangeAuthCode(params.code);
+  const stateObj = parseJsonValue<{ adminId: string; adminName: string; redirectUri?: string }>(rawState);
+  const effectiveRedirectUri = stateObj?.redirectUri ?? params.redirectUriOverride;
+  const { accessToken, refreshToken } = await provider.exchangeAuthCode(params.code, effectiveRedirectUri);
   const folderId = await provider.ensureWorldFolder(accessToken);
 
   const encrypted = encryptSecret(refreshToken);

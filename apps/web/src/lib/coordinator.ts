@@ -584,6 +584,19 @@ export async function handleDriveStatus(req: Request, deps: CoordinatorDeps = ge
   return jsonResponse(status, 200, guard.headers);
 }
 
+function deriveOAuthCallbackUri(req: Request): string {
+  const url = new URL(req.url);
+  const proto =
+    req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ||
+    url.protocol.replace(":", "") ||
+    "https";
+  const host =
+    req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ||
+    req.headers.get("host")?.trim() ||
+    url.host;
+  return `${proto}://${host}/api/drive/oauth/callback`;
+}
+
 export async function handleDriveOAuthStart(
   req: Request,
   deps: CoordinatorDeps = getDefaultDeps()
@@ -596,7 +609,8 @@ export async function handleDriveOAuthStart(
   }
 
   try {
-    const started = await startAdminDriveOAuth(deps.redis, guard.member, deps.driveProvider);
+    const callbackUri = deriveOAuthCallbackUri(req);
+    const started = await startAdminDriveOAuth(deps.redis, guard.member, deps.driveProvider, callbackUri);
     return jsonResponse(started, 200, guard.headers);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to initialize Google OAuth";
@@ -636,7 +650,13 @@ export async function handleDriveOAuthCallback(
   }
 
   try {
-    const status = await completeAdminDriveOAuth(deps.redis, { code, state }, deps.driveProvider, deps.now);
+    const callbackUri = deriveOAuthCallbackUri(req);
+    const status = await completeAdminDriveOAuth(
+      deps.redis,
+      { code, state, redirectUriOverride: callbackUri },
+      deps.driveProvider,
+      deps.now
+    );
     const wantsJson = req.headers.get("accept")?.includes("application/json");
     if (wantsJson) {
       return jsonResponse(status, 200);
