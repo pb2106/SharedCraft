@@ -1,14 +1,69 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
 import type { ServerType } from "@sharedcraft/shared";
 import { ensureJavaRuntime } from "./java.js";
 import type { PrepareServerOptions, PreparedServer, ServerDownloadInfo, ServerTypeAdapter } from "./types.js";
 import { downloadAndVerifyFile, VanillaServerAdapter } from "./vanilla.js";
 
-const execFileAsync = promisify(execFile);
+async function runInstallerProcess(
+  command: string,
+  args: string[],
+  cwd: string,
+  timeoutMs = 300_000
+): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    const tail: string[] = [];
+    const collect = (chunk: Buffer) => {
+      const lines = chunk.toString("utf8").split(/\r?\n/);
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        tail.push(trimmed);
+        if (tail.length > 10) tail.shift();
+      }
+    };
+    child.stdout.on("data", collect);
+    child.stderr.on("data", collect);
+
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // ignore
+      }
+      reject(new Error(`Server installer timed out after ${Math.round(timeoutMs / 1000)}s`));
+    }, timeoutMs);
+
+    child.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+
+    child.on("exit", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code === 0) {
+        resolve();
+      } else {
+        const suffix = tail.length > 0 ? `\nLast output:\n${tail.slice(-6).join("\n")}` : "";
+        reject(new Error(`Server installer exited with code ${code ?? "null"}${suffix}`));
+      }
+    });
+  });
+}
 
 export const SHAREDCRAFT_USER_AGENT = "SharedCraft/0.1.0 (https://github.com/sharedcraft)";
 
@@ -291,10 +346,12 @@ export class ForgeServerAdapter implements ServerTypeAdapter {
           runtimesDir: this.options?.runtimesDir ?? path.join(options.cacheDir, "runtimes"),
           fetchImpl: options.fetchImpl,
         });
-        await execFileAsync(java.javaBin, ["-jar", cachedInstaller, "--installServer", options.serverDir], {
-          cwd: options.serverDir,
-          timeout: 300_000,
-        });
+        await runInstallerProcess(
+          java.javaBin,
+          ["-jar", cachedInstaller, "--installServer", options.serverDir],
+          options.serverDir,
+          300_000
+        );
       }
     }
 

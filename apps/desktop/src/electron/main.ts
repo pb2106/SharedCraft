@@ -234,6 +234,39 @@ async function startSessionFlow(): Promise<unknown> {
     token: cfg.memberToken,
   });
 
+  // Auto-launch local playit agent immediately when Start/Join Session is clicked
+  // so tunnel address is ready before joining and hosts don't wait for server startup.
+  let autoStartedPlayit = false;
+  let effectiveHostAddress = cfg.hostAddress;
+  if (cfg.autoStartPlayit !== false) {
+    const pm = getPlayitManager();
+    const st = pm.getStatus();
+    if (st.installed && !st.running) {
+      try {
+        await pm.start();
+        autoStartedPlayit = true;
+        sendLog("[playit] Auto-started playit agent.");
+        mainWindow?.webContents.send("sharedcraft:playit-status", pm.getStatus());
+
+        // If no tunnel address is saved yet, wait briefly for playit to print its *.gl.joinmc.link address
+        if (!effectiveHostAddress) {
+          for (let i = 0; i < 15; i++) {
+            await new Promise((r) => setTimeout(r, 250));
+            const detected = pm.getStatus().detectedAddress;
+            if (detected) {
+              effectiveHostAddress = detected;
+              break;
+            }
+          }
+        }
+      } catch (err) {
+        sendLog(`[playit] Could not auto-start: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    } else if (st.running && !effectiveHostAddress && st.detectedAddress) {
+      effectiveHostAddress = st.detectedAddress;
+    }
+  }
+
   // Fetch Coordinator sync settings (checkpoint interval) while using per-host local engine, version & server.properties
   const remoteSettings = await coordinator
     .getSettings()
@@ -247,7 +280,7 @@ async function startSessionFlow(): Promise<unknown> {
     coordinator,
     adapter: getServerAdapter(effectiveServerType),
     mcVersion: effectiveMcVersion,
-    hostAddress: cfg.hostAddress || `127.0.0.1:${DEFAULT_GATE_PORT}`,
+    hostAddress: effectiveHostAddress || `127.0.0.1:${DEFAULT_GATE_PORT}`,
     eulaAccepted: cfg.eulaAccepted,
     serverDir: path.join(dataRoot, "server"),
     cacheDir: path.join(dataRoot, "cache"),
@@ -295,23 +328,14 @@ async function startSessionFlow(): Promise<unknown> {
     const res = await session.startSession();
     const isHost = res.role === "host";
 
+    if (!isHost && autoStartedPlayit && playitManager) {
+      await playitManager.stop().catch(() => {});
+      mainWindow?.webContents.send("sharedcraft:playit-status", playitManager.getStatus());
+    }
+
     if (isHost) {
       activeSession = session;
       startSleepPrevention();
-
-      // Auto-launch local playit agent if installed & enabled so hosts don't need a separate terminal
-      if (cfg.autoStartPlayit !== false) {
-        const pm = getPlayitManager();
-        if (pm.getStatus().installed && !pm.getStatus().running) {
-          try {
-            await pm.start();
-            sendLog("[playit] Auto-started playit agent for hosting.");
-            mainWindow?.webContents.send("sharedcraft:playit-status", pm.getStatus());
-          } catch (err) {
-            sendLog(`[playit] Could not auto-start: ${err instanceof Error ? err.message : String(err)}`);
-          }
-        }
-      }
 
       activeGate = new HostGateServer({
         listenPort: DEFAULT_GATE_PORT,
